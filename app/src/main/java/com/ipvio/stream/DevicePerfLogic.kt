@@ -42,7 +42,10 @@ object DevicePerfLogic {
         val imageTier: Int,
         /** Images decoded at the same time. */
         val decoders: Int
-    )
+    ) {
+        /** Visible guide rows load their own programmes. Only other rows use this optional prefetch. */
+        val guidePrefetchLimit: Int get() = if (reduceVisuals) 0 else 80
+    }
 
     fun profile(mode: Int, detectedTier: Int): Profile {
         val tier = detectedTier.coerceIn(0, 2)

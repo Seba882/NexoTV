@@ -195,9 +195,10 @@ fun Guide(
     val readButtonModifier = Modifier.focusRequester(readFocus).focusProperties { down = if (idx == 0) focus else wrapStartReq }
 
     // The standalone guide requests the rows as they become visible. Warm nearby channels only in the player overlay.
-    LaunchedEffect(shown, standalone) {
-        if (standalone) return@LaunchedEffect
-        for (chunk in guideNearbyIndices(shown.size, idx, limit = 80).map { shown[it] }.chunked(8)) {
+    val prefetchLimit = DevicePerf.profile.guidePrefetchLimit
+    LaunchedEffect(shown, standalone, prefetchLimit) {
+        if (standalone || prefetchLimit == 0) return@LaunchedEffect
+        for (chunk in guideNearbyIndices(shown.size, idx, limit = prefetchLimit).map { shown[it] }.chunked(8)) {
             // No preloading while Up/Down is held: network and parsing would compete with scrolling
             while (LiveHold.active()) delay(150)
             coroutineScope { chunk.map { async { EpgFull.get(it) } }.awaitAll() }

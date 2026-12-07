@@ -7,6 +7,8 @@ The former log is kept unchanged in `docs/tasks/WORK_STATE-history.md`. Do not a
 
 ## Current task
 
+2026-12-07. [Live TV and catalogue startup](T-102-live-and-movie-startup.md) makes the guide independent of movie catalogue preparation, shows provider categories while ranking rows are being computed and reduces optional guide prefetch on the Weak device profile. The debug APK built, 878 JVM tests passed and the Android TV emulator opened the guide and movie categories with 12,000 fixture movies. Fire TV testing is pending.
+
 2026-12-04. [Saved XMLTV programme preview](T-101-saved-xmltv-preview.md) shows saved current and upcoming programmes after a restart while the full programme guide refreshes. The debug APK built and all 877 unit tests passed. Verified cold start, delayed refresh, a failed refresh and source isolation on an Android TV emulator. Fire TV hardware testing is pending.
 
 2026-12-03. [Catalogue memory and episode intro timing](T-100-catalogue-memory-and-intro.md) bounds memory used by movie grouping and adds Android process exit reporting. The player validates intro timing and supports a saved offset for the series and source. The APK built and 873 unit tests passed. An Android TV emulator handled 16,000 entries and retained +59 s for the next episode. Testing on Shield is pending.
