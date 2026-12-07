@@ -1,15 +1,29 @@
 package com.ipvio.stream
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 data class Meta(
     val tmdbId: Int,
@@ -48,7 +62,9 @@ data class Meta(
     val collectionId: Int? = null,
     val collectionName: String? = null,
     /** Title logo (TMDB file path, app language, else English, else without text language). */
-    val logo: String? = null
+    val logo: String? = null,
+    /** Version of the title/alias check performed on the real movie detail page. */
+    val matchVersion: Int = 0
 ) {
     /** Rating for sorting and filtering (0 to 10): first IMDb, then Rotten Tomatoes, then TMDB, last the provider's value. */
     fun score(): Double? =
@@ -70,6 +86,11 @@ private fun JSONObject.dbl(k: String): Double? =
 
 object MetaRepo {
     private val client = Net.base
+    /** Changes only when a movie's stored TMDB identity is corrected. */
+    var matchRevision by mutableIntStateOf(0)
+        private set
+    // Detail-page match checks must not wait for the longer metadata/network timeouts.
+    private val validationClient by lazy { Net.base.newBuilder().callTimeout(4, TimeUnit.SECONDS).build() }
     /**
      * Cache in two levels so large playlists do not fill the working memory:
      * - [mem]: only the most recently used complete entries (with description, trailer, ratings)
@@ -82,16 +103,34 @@ object MetaRepo {
     }
     private val slim = ConcurrentHashMap<String, Meta>()
     private val misses: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    // Short retry delay for unresolved validations; never persisted as a negative match.
+    private data class ValidationCooldown(val until: Long, val ambiguous: Boolean)
+    private val validationRetry = object : LinkedHashMap<String, ValidationCooldown>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ValidationCooldown>?) = size > 128
+    }
 
     // The logo stays in the slim index (one short path): the detail page shows it right away, not only after the full entry
     private fun slimOf(m: Meta) = m.copy(overview = null, trailerKey = null, imdbId = null, keywords = emptyList(), collectionName = null)
     private fun memGet(k: String): Meta? = synchronized(mem) { mem[k] }
-    private fun memPut(k: String, m: Meta) { synchronized(mem) { mem[k] = m }; slim[k] = slimOf(m); slimTs[k] = System.currentTimeMillis(); dirty = true }
+    private fun memPut(k: String, m: Meta, allowVerifiedIdChange: Boolean = false) = synchronized(mem) {
+        // An older background lookup, including one for a different provider, must not replace a verified result.
+        val current = slim[k]
+        if (current != null && current.matchVersion >= DETAIL_MATCH_V &&
+            (m.matchVersion < current.matchVersion || (!allowVerifiedIdChange && m.tmdbId != current.tmdbId))) return@synchronized
+        mem[k] = m; slim[k] = slimOf(m); slimTs[k] = System.currentTimeMillis(); dirty = true
+    }
     /** Time at which the slim entry came from TMDB (for the 30-day refresh) */
     private val slimTs = ConcurrentHashMap<String, Long>()
     private val missTs = ConcurrentHashMap<String, Long>()
     @Volatile private var dirty = false
     private val indexLoaded = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val indexSaveLock = Mutex()
+    private val indexScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val indexScheduleLock = Any()
+    private var indexSaveScheduled = false
+    private var indexSaveRequested = false
+    // Serialize writes for a key without holding the UI-facing memory-cache lock during disk I/O.
+    private val saveLocks = Array(32) { Mutex() }
 
     /**
      * Slim overall index on the device (one file instead of thousands of single files). Without it the app re-read the single file for
@@ -114,10 +153,14 @@ object MetaRepo {
                         val ts = j.optLong("ts")
                         if (now - ts > TTL) continue
                         if (j.getInt("tmdbId") == -1) {
-                            if (j.optInt("v") >= MATCH_V) { misses.add(k); missTs[k] = ts }
+                            synchronized(mem) {
+                                if (j.optInt("v") >= MATCH_V && (slim[k]?.matchVersion ?: 0) == 0) {
+                                    misses.add(k); missTs[k] = ts
+                                }
+                            }
                             continue
                         }
-                        slim[k] = Meta(
+                        val loaded = Meta(
                             j.getInt("tmdbId"), j.getBoolean("isTv"), j.str("poster"), j.str("backdrop"), null,
                             j.dbl("rating"), j.str("year"),
                             (j.str("genres") ?: "").split("|").filter { it.isNotBlank() },
@@ -127,9 +170,17 @@ object MetaRepo {
                             j.str("lang"), votes = j.optInt("votes"),
                             countries = (j.str("countries") ?: "").split(",").filter { it.isNotBlank() },
                             uiLang = j.optString("ui", "de"), checked = j.optBoolean("chk"),
-                            xmasKw = j.optBoolean("xk"), collectionId = j.optInt("col").takeIf { it > 0 }, logo = j.str("logo")
+                            xmasKw = j.optBoolean("xk"), collectionId = j.optInt("col").takeIf { it > 0 }, logo = j.str("logo"),
+                            matchVersion = j.optInt("mv")
                         )
-                        slimTs[k] = ts
+                        synchronized(mem) {
+                            // Loading an old index concurrently must not undo a newly verified match.
+                            val current = slim[k]
+                            if (current == null || current.matchVersion < loaded.matchVersion) {
+                                slim[k] = loaded
+                                slimTs[k] = ts
+                            }
+                        }
                     } catch (e: Exception) {
                     }
                 }
@@ -139,7 +190,8 @@ object MetaRepo {
     }
 
     suspend fun saveIndex(c: Context) = withContext(Dispatchers.IO) {
-        if (!dirty) return@withContext
+        indexSaveLock.withLock {
+        if (!dirty) return@withLock
         dirty = false
         try {
             val tmp = File(dir(c), "_slim.tmp")
@@ -155,6 +207,7 @@ object MetaRepo {
                     j.put("ext", m.extended); j.put("imdb", m.imdbRating); j.put("rt", m.rtRating)
                     j.put("gids", m.genreIds.joinToString(",")); j.put("lang", m.lang); j.put("votes", m.votes)
                     j.put("countries", m.countries.joinToString(",")); j.put("ui", m.uiLang); j.put("chk", m.checked)
+                    if (m.matchVersion > 0) j.put("mv", m.matchVersion)
                     if (m.xmasKw) j.put("xk", true)
                     m.collectionId?.let { j.put("col", it) }
                     m.logo?.let { j.put("logo", it) }
@@ -171,13 +224,38 @@ object MetaRepo {
         } catch (e: Exception) {
             dirty = true
         }
+        }
+    }
+
+    /** Batch corrected matches to avoid rewriting a large catalogue for every opened title. */
+    private fun scheduleIndexSave(c: Context) {
+        synchronized(indexScheduleLock) {
+            indexSaveRequested = true
+            if (indexSaveScheduled) return
+            indexSaveScheduled = true
+        }
+        indexScope.launch {
+            delay(2_000L)
+            while (true) {
+                synchronized(indexScheduleLock) {
+                    if (!indexSaveRequested) { indexSaveScheduled = false; return@launch }
+                    indexSaveRequested = false
+                }
+                saveIndex(c.applicationContext)
+                delay(1_000L)
+            }
+        }
     }
     private val seasons = HashMap<String, List<EpMeta>>()
     private val gate = Semaphore(6)
+    private val detailGate = Semaphore(4)
     private const val IMG = "https://image.tmdb.org/t/p/"
     private const val TTL = 30L * 24 * 3600 * 1000
     /** State of the match search. "Not found" from older states is retried with the better search. */
     private const val MATCH_V = 2
+    /** Alias-aware validation is applied lazily only on an opened movie's detail page. */
+    private const val DETAIL_MATCH_V = 1
+    private const val MAX_ALIAS_CANDIDATES = 6
 
     fun enabled() = !DemoMode.active && Config.TMDB_KEY.isNotBlank()
 
@@ -245,7 +323,9 @@ object MetaRepo {
     fun trim() { synchronized(mem) { mem.clear() }; seasons.clear() }
 
     fun cached(i: Item): Meta? = key(i).let { k ->
-        memGet(k) ?: slim[k] ?: (if (!enabled() || k in misses) provMem["P|$k"] else null)   // provider info only without a TMDB hit
+        val m = memGet(k) ?: slim[k] ?: (if (!enabled() || k in misses) provMem["P|$k"] else null)
+        // A shared title/year cache must not supply a different provider's explicit TMDB ID.
+        m?.takeIf { i.tmdb <= 0 || it.tmdbId <= 0 || i.tmdb == it.tmdbId }
     }
 
     /** Catalogue identity reads the lightweight cache without changing the full metadata LRU order. */
@@ -271,6 +351,16 @@ object MetaRepo {
     }
 
     private suspend fun getNow(url: String): String? = withContext(Dispatchers.IO) { httpGet(url) }
+
+    private suspend fun validationGet(url: String): String? = withContext(Dispatchers.IO) {
+        detailGate.withPermit {
+            try {
+                validationClient.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                    if (r.isSuccessful) r.body?.string() else null
+                }
+            } catch (_: java.io.IOException) { null }
+        }
+    }
 
     private val collections = ConcurrentHashMap<Int, List<TmdbExtraLogic.Part>>()
     private val reviews = ConcurrentHashMap<String, List<ReviewsLogic.Review>>()
@@ -309,6 +399,11 @@ object MetaRepo {
     private fun dir(c: Context): File = File(c.filesDir, "meta3").also { it.mkdirs() }
 
     private suspend fun save(c: Context, k: String, m: Meta) = withContext(Dispatchers.IO) {
+        saveLocks[(k.hashCode() and Int.MAX_VALUE) % saveLocks.size].withLock {
+        // A slow, unverified background response may finish after a verified detail-page result.
+        val current = slim[k]
+        if (current != null && current.matchVersion >= DETAIL_MATCH_V &&
+            (m.matchVersion < current.matchVersion || m.tmdbId != current.tmdbId)) return@withLock
         try {
             val j = JSONObject()
             j.put("ts", System.currentTimeMillis())
@@ -320,23 +415,25 @@ object MetaRepo {
             j.put("imdbRating", m.imdbRating); j.put("rt", m.rtRating); j.put("ext", m.extended)
             j.put("gids", m.genreIds.joinToString(",")); j.put("lang", m.lang); j.put("votes", m.votes)
             j.put("countries", m.countries.joinToString(",")); j.put("ui", m.uiLang)
-            j.put("chk", m.checked); j.put("v", MATCH_V)
+            j.put("chk", m.checked); j.put("v", MATCH_V); j.put("mv", m.matchVersion)
             j.put("age", m.age); j.put("agec", m.ageChecked)
             j.put("kw", m.keywords.joinToString("|")); j.put("xk", m.xmasKw)
             j.put("col", m.collectionId ?: 0); j.put("colName", m.collectionName); j.put("logo", m.logo)
             File(dir(c), k.hashCode().toString()).writeText(j.toString())
         } catch (e: Exception) {
         }
+        }
     }
 
     private suspend fun load(c: Context, k: String): Meta? = withContext(Dispatchers.IO) {
+        saveLocks[(k.hashCode() and Int.MAX_VALUE) % saveLocks.size].withLock {
         try {
             val f = File(dir(c), k.hashCode().toString())
-            if (!f.exists()) return@withContext null
+            if (!f.exists()) return@withLock null
             val j = JSONObject(f.readText())
-            if (System.currentTimeMillis() - j.optLong("ts") > TTL) return@withContext null
+            if (System.currentTimeMillis() - j.optLong("ts") > TTL) return@withLock null
             // Not found earlier (often because of "DE - " before the title): try again with the improved search
-            if (j.getInt("tmdbId") == -1 && j.optInt("v") < MATCH_V) return@withContext null
+            if (j.getInt("tmdbId") == -1 && j.optInt("v") < MATCH_V) return@withLock null
             Meta(
                 j.getInt("tmdbId"), j.getBoolean("isTv"), j.str("poster"), j.str("backdrop"), j.str("overview"),
                 j.dbl("rating"), j.str("year"),
@@ -350,27 +447,43 @@ object MetaRepo {
                 checked = j.optBoolean("chk"),
                 age = j.str("age"), ageChecked = j.optBoolean("agec"), trailerLang = j.str("trailerLang"),
                 keywords = (j.str("kw") ?: "").split("|").filter { it.isNotBlank() }, xmasKw = j.optBoolean("xk"),
-                collectionId = j.optInt("col").takeIf { it > 0 }, collectionName = j.str("colName"), logo = j.str("logo")
+                collectionId = j.optInt("col").takeIf { it > 0 }, collectionName = j.str("colName"), logo = j.str("logo"),
+                matchVersion = j.optInt("mv")
             )
         } catch (e: Exception) {
             null
+        }
         }
     }
 
     suspend fun basic(ctx: Context, i: Item): Meta? {
         if (!enabled() || i.kind == Kind.LIVE) return null
         val k = key(i)
-        memGet(k)?.let { return it }
+        memGet(k)?.let { return it.takeIf { i.tmdb <= 0 || it.tmdbId <= 0 || i.tmdb == it.tmdbId } }
         if (k in misses) return null
         load(ctx, k)?.let {
-            if (it.tmdbId == -1) { misses.add(k); missTs[k] = System.currentTimeMillis(); dirty = true; return null }
-            memPut(k, it); return it
+            if (it.tmdbId == -1) {
+                val verified = synchronized(mem) {
+                    val current = slim[k]?.takeIf { found -> found.matchVersion >= DETAIL_MATCH_V }
+                    if (current == null) { misses.add(k); missTs[k] = System.currentTimeMillis(); dirty = true }
+                    current
+                }
+                return verified?.takeIf { found -> i.tmdb <= 0 || i.tmdb == found.tmdbId }
+            }
+            if (i.tmdb > 0 && it.tmdbId > 0 && i.tmdb != it.tmdbId) return null
+            memPut(k, it)
+            return (memGet(k) ?: slim[k] ?: it).takeIf { found -> i.tmdb <= 0 || found.tmdbId <= 0 || i.tmdb == found.tmdbId }
         }
         val tv = i.kind == Kind.SERIES
         val results = search(i, tv) ?: return null
         try {
             if (results.length() == 0) {
-                misses.add(k); missTs[k] = System.currentTimeMillis(); dirty = true
+                val verified = synchronized(mem) {
+                    val current = slim[k]?.takeIf { it.matchVersion >= DETAIL_MATCH_V }
+                    if (current == null) { misses.add(k); missTs[k] = System.currentTimeMillis(); dirty = true }
+                    current
+                }
+                if (verified != null) return verified.takeIf { i.tmdb <= 0 || i.tmdb == it.tmdbId }
                 save(ctx, k, Meta(-1, tv, null, null, null, null, null))
                 return null
             }
@@ -378,7 +491,14 @@ object MetaRepo {
             val cands = candidates(results, tv)
             val best = MatchLogic.pick(i.title, if (tv) null else i.year, cands) ?: return null
             val m = metaOf(results.getJSONObject(cands.indexOf(best)), tv)
+            // A detail page may have verified this title while the background search was running.
+            memGet(k)?.takeIf { it.matchVersion >= DETAIL_MATCH_V }?.let {
+                return it.takeIf { i.tmdb <= 0 || i.tmdb == it.tmdbId }
+            }
             memPut(k, m)
+            slim[k]?.takeIf { it.matchVersion >= DETAIL_MATCH_V }?.let {
+                return (memGet(k) ?: it).takeIf { found -> i.tmdb <= 0 || i.tmdb == found.tmdbId }
+            }
             save(ctx, k, m)
             return m
         } catch (e: Exception) {
@@ -387,13 +507,12 @@ object MetaRepo {
     }
 
     /** TMDB search with a cleaned title (without "DE - " & co.); null = no response. */
-    private suspend fun search(i: Item, tv: Boolean): org.json.JSONArray? {
+    private suspend fun search(i: Item, tv: Boolean, language: String = Lang.tmdb(), validate: Boolean = false): org.json.JSONArray? {
         val q = URLEncoder.encode(MatchLogic.searchTitle(i.title), "UTF-8")
         val yr = if (!tv && i.year != null) "&year=${i.year}" else ""
-        val body = get(
-            "https://api.themoviedb.org/3/search/${if (tv) "tv" else "movie"}" +
-                "?api_key=${Config.TMDB_KEY}&language=${Lang.tmdb()}&query=$q$yr"
-        ) ?: return null
+        val url = "https://api.themoviedb.org/3/search/${if (tv) "tv" else "movie"}" +
+            "?api_key=${Config.TMDB_KEY}&language=$language&query=$q$yr"
+        val body = (if (validate) validationGet(url) else get(url)) ?: return null
         return try { JSONObject(body).getJSONArray("results") } catch (e: Exception) { null }
     }
 
@@ -409,6 +528,9 @@ object MetaRepo {
     private fun metaOf(o: JSONObject, tv: Boolean): Meta {
         val gids = ArrayList<Int>()
         o.optJSONArray("genre_ids")?.let { g -> for (x in 0 until g.length()) gids.add(g.getInt(x)) }
+        if (gids.isEmpty()) o.optJSONArray("genres")?.let { g ->
+            for (x in 0 until g.length()) g.optJSONObject(x)?.optInt("id")?.takeIf { it > 0 }?.let(gids::add)
+        }
         val countries = ArrayList<String>()
         if (tv) o.optJSONArray("origin_country")?.let { g -> for (x in 0 until g.length()) countries.add(g.getString(x)) }
         return Meta(
@@ -421,6 +543,140 @@ object MetaRepo {
             genreIds = gids, lang = o.str("original_language"), votes = o.optInt("vote_count"),
             countries = countries, uiLang = Lang.code()
         )
+    }
+
+    /**
+     * Verify a movie only when its real detail page is opened. Search in the UI language and English, then check a
+     * bounded number of candidate aliases. A failed lookup or ambiguous match leaves the existing cache untouched.
+     */
+    private sealed interface MovieCheck {
+        data class Verified(val meta: Meta) : MovieCheck
+        data class Unavailable(val stored: Meta?) : MovieCheck
+        data object Ambiguous : MovieCheck
+    }
+
+    /** The real detail page can distinguish an uncertain match from a temporary network failure. */
+    data class MovieDetail(val meta: Meta?, val allowFilmweb: Boolean)
+
+    private suspend fun verifiedMovie(ctx: Context, item: Item): MovieCheck {
+        val k = key(item)
+        val prior = (memGet(k) ?: load(ctx, k) ?: slim[k])?.takeIf { it.tmdbId > 0 && !it.isTv }
+        // A cached result from another playlist is not safe as an offline fallback when IDs conflict.
+        val stored = prior?.takeIf { item.tmdb <= 0 || item.tmdb == it.tmdbId }
+        if (stored != null && stored.matchVersion >= DETAIL_MATCH_V) {
+            // The full file can survive a restart even if the old slim index did not finish saving.
+            val (oldId, hadMiss) = synchronized(mem) {
+                val previousId = slim[k]?.tmdbId
+                val missed = misses.remove(k)
+                missTs.remove(k); memPut(k, stored, allowVerifiedIdChange = true)
+                previousId to missed
+            }
+            if ((oldId != null && oldId != stored.tmdbId) || hadMiss) {
+                scheduleIndexSave(ctx)
+                withContext(Dispatchers.Main) { Classifier.version++; matchRevision++ }
+            }
+            return MovieCheck.Verified(stored)
+        }
+
+        val retryKey = "$k|${item.tmdb}"
+        val retry = synchronized(validationRetry) { validationRetry[retryKey] }
+        if (retry != null && System.currentTimeMillis() < retry.until) {
+            return if (retry.ambiguous) MovieCheck.Ambiguous else MovieCheck.Unavailable(stored)
+        }
+        val result = withTimeoutOrNull(10_000L) {
+          try {
+            val responses = coroutineScope {
+                val local = async { search(item, false, validate = true) }
+                val english = if (Lang.tmdb().equals("en-US", ignoreCase = true)) local
+                    else async { search(item, false, "en-US", validate = true) }
+                val l = local.await(); val e = english.await()
+                if (l == null || e == null) null else l to e
+            } ?: return@withTimeoutOrNull MovieCheck.Unavailable(stored)
+            val (local, english) = responses
+            val localCandidates = candidates(local, false)
+            val englishCandidates = candidates(english, false)
+            val all = LinkedHashMap<Int, MatchLogic.Candidate>()
+            val aliases = HashMap<Int, MutableList<String>>()
+            for (candidate in localCandidates) if (candidate.id > 0) all.putIfAbsent(candidate.id, candidate)
+            for (candidate in englishCandidates) {
+                if (candidate.id <= 0) continue
+                all.putIfAbsent(candidate.id, candidate)
+                val names = aliases.getOrPut(candidate.id) { ArrayList() }
+                candidate.name?.let(names::add)
+                candidate.original?.let(names::add)
+            }
+            if (all.isEmpty()) return@withTimeoutOrNull MovieCheck.Unavailable(stored)
+
+            // Candidates from a different known year cannot match. Keep undated ones as they may be incomplete.
+            val eligible = all.values.filter { item.year == null || it.year == null || it.year == item.year.toString() }
+            val preferredId = item.tmdb.takeIf { it > 0 }
+            // Never call a partial search unambiguous. With a provider ID, verify that candidate's own name and year.
+            val toCheck = if (eligible.size <= MAX_ALIAS_CANDIDATES) eligible else {
+                listOfNotNull(eligible.firstOrNull { it.id == preferredId }).takeIf { it.isNotEmpty() }
+                    ?: return@withTimeoutOrNull MovieCheck.Unavailable(stored)
+            }
+            val direct = MatchLogic.pickVerified(item.title, item.year, toCheck, aliases, preferredId)
+            val best = if (direct != null && preferredId != null) direct else {
+                val aliasResults = coroutineScope {
+                    toCheck.map { candidate -> async {
+                        val body = validationGet("https://api.themoviedb.org/3/movie/${candidate.id}/alternative_titles?api_key=${Config.TMDB_KEY}")
+                        TmdbAliasLogic.parse(body)?.let { candidate.id to it }
+                    } }.awaitAll()
+                }
+                if (aliasResults.any { it == null }) return@withTimeoutOrNull MovieCheck.Unavailable(stored)
+                for ((id, titles) in aliasResults.filterNotNull()) aliases.getOrPut(id) { ArrayList() }.addAll(titles)
+                MatchLogic.pickVerified(item.title, item.year, toCheck, aliases, preferredId) ?: run {
+                    // No match is incomplete information, not proof that an older result is wrong. A known
+                    // provider-ID conflict or multiple exact matches is a real ambiguity.
+                    val wanted = MatchLogic.norm(MatchLogic.searchTitle(item.title))
+                    val matched = toCheck.filter { candidate ->
+                        MatchLogic.sameTitle(item.title, candidate.name, candidate.original) ||
+                            aliases[candidate.id].orEmpty().any { MatchLogic.norm(it) == wanted }
+                    }
+                    val byYear = if (item.year == null) matched else {
+                        val exact = matched.filter { it.year?.toIntOrNull() == item.year }
+                        exact.ifEmpty { matched.filter { it.year.isNullOrBlank() } }
+                    }
+                    val conflict = (preferredId != null && all.containsKey(preferredId)) || byYear.size > 1
+                    return@withTimeoutOrNull if (conflict) MovieCheck.Ambiguous else MovieCheck.Unavailable(stored)
+                }
+            }
+            val selected = if (stored?.tmdbId == best.id && !stored.isTv) stored else {
+                val localIndex = localCandidates.indexOfFirst { it.id == best.id }
+                val obj = if (localIndex >= 0) local.getJSONObject(localIndex) else {
+                    val body = validationGet("https://api.themoviedb.org/3/movie/${best.id}?api_key=${Config.TMDB_KEY}&language=${Lang.tmdb()}")
+                        ?: return@withTimeoutOrNull MovieCheck.Unavailable(stored)
+                    JSONObject(body).takeIf { it.optInt("id") == best.id }
+                        ?: return@withTimeoutOrNull MovieCheck.Unavailable(stored)
+                }
+                metaOf(obj, false)
+            }
+            val verified = selected.copy(matchVersion = DETAIL_MATCH_V)
+            val (beforeId, hadMiss) = synchronized(mem) {
+                val previousId = slim[k]?.tmdbId ?: prior?.tmdbId
+                val previous = misses.remove(k)
+                missTs.remove(k); memPut(k, verified, allowVerifiedIdChange = true)
+                previousId to previous
+            }
+            save(ctx, k, verified)
+            if ((beforeId != null && beforeId != verified.tmdbId) || hadMiss) scheduleIndexSave(ctx)
+            if (beforeId != verified.tmdbId) withContext(Dispatchers.Main) { Classifier.version++; matchRevision++ }
+            MovieCheck.Verified(verified)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            MovieCheck.Unavailable(stored)
+        }
+        } ?: MovieCheck.Unavailable(stored)
+        synchronized(validationRetry) {
+            when (result) {
+                is MovieCheck.Unavailable, MovieCheck.Ambiguous -> validationRetry[retryKey] = ValidationCooldown(
+                    System.currentTimeMillis() + 30_000L, result is MovieCheck.Ambiguous
+                )
+                is MovieCheck.Verified -> validationRetry.remove(retryKey)
+            }
+        }
+        return result
     }
 
     /**
@@ -450,7 +706,13 @@ object MetaRepo {
         if (m.tmdbId <= 0) return
         if (m.countries.isNotEmpty()) {
             // Country is already on the device but missing in the slim cache: add it there (otherwise the title would come up again at every start)
-            if (slim[k]?.countries.isNullOrEmpty()) { slim[k] = slimOf(m); dirty = true }
+            synchronized(mem) {
+                val current = slim[k]
+                if (current?.countries.isNullOrEmpty() && (current == null ||
+                        (current.tmdbId == m.tmdbId && current.matchVersion <= m.matchVersion))) {
+                    slim[k] = slimOf(m); dirty = true
+                }
+            }
             return
         }
         val type = if (m.isTv) "tv" else "movie"
@@ -472,9 +734,22 @@ object MetaRepo {
      * it was asked for every title that got the focus (slideshow, billboard, rows, search), and every detail stored before
      * counted as outdated, which made browsing slow. Elsewhere the details come without the age rating.
      */
+    suspend fun movieDetail(ctx: Context, i: Item): MovieDetail {
+        if (!enabled()) return MovieDetail(providerMeta(ctx, i, true), true)
+        return when (val check = verifiedMovie(ctx, i)) {
+            is MovieCheck.Verified -> MovieDetail(extendKnown(ctx, i, check.meta, false, true), true)
+            is MovieCheck.Unavailable -> MovieDetail(check.stored ?: providerMeta(ctx, i, true), true)
+            MovieCheck.Ambiguous -> MovieDetail(providerMeta(ctx, i, true), false)
+        }
+    }
+
     suspend fun extended(ctx: Context, i: Item, rematched: Boolean = false, needAge: Boolean = false): Meta? {
         if (!enabled()) return providerMeta(ctx, i, needAge)
         val b = basic(ctx, i) ?: return providerMeta(ctx, i, needAge)
+        return extendKnown(ctx, i, b, rematched, needAge)
+    }
+
+    private suspend fun extendKnown(ctx: Context, i: Item, b: Meta, rematched: Boolean, needAge: Boolean): Meta? {
         if (MetaFreshLogic.fresh(b.extended, b.uiLang == Lang.code(), b.checked, b.ageChecked, needAge)) return b
         val type = if (b.isTv) "tv" else "movie"
         // The age rating parts of the TMDB answer only when the title was opened
@@ -490,7 +765,8 @@ object MetaRepo {
             val o = JSONObject(body)
             // Check the match: for series with more seasons in the playlist than at TMDB or a different name it was often
             // a wrong match (e.g. a popular spin-off instead of "Game of Thrones"). Then search again.
-            if (!rematched) {
+            // Alias-aware movie matches were already checked above; the legacy title-only rematch would undo them.
+            if (!rematched && !(needAge && !b.isTv && b.matchVersion >= DETAIL_MATCH_V)) {
                 val maxSeason = i.episodes.maxOfOrNull { it.season } ?: 0
                 val nameOk = MatchLogic.sameTitle(
                     i.title, o.str(if (b.isTv) "name" else "title"), o.str(if (b.isTv) "original_name" else "original_title")
