@@ -149,19 +149,30 @@ private fun DetailScreenFull(
         if (heroFocused) repeat(4) { delay(70); listState.scrollToItem(0) }
     }
     BackHandler(enabled = !embedded, onBack = onBack)
-    var meta by remember(item.id) { mutableStateOf(MetaRepo.cached(item)) }
-    var metaDone by remember(item.id) { mutableStateOf(!MetaRepo.usable(item) || item.kind == Kind.LIVE) }
     // The age rating is fetched for older stored details only on the real detail page, not in the list preview (1.4.5)
     val needAge = !embedded || showActions
+    val verifyMovie = needAge && item.kind == Kind.MOVIE && MetaRepo.enabled()
+    // Do not briefly show an old, unverified movie's artwork or logo while its match is being checked.
+    var meta by remember(item.id, verifyMovie) { mutableStateOf(if (verifyMovie) null else MetaRepo.cached(item)) }
+    var metaDone by remember(item.id) { mutableStateOf(!MetaRepo.usable(item) || item.kind == Kind.LIVE) }
+    var allowFilmweb by remember(item.id, verifyMovie) { mutableStateOf(!verifyMovie) }
     LaunchedEffect(item.id, needAge) {
-        MetaRepo.extended(ctx, item, needAge = needAge)?.let { meta = it }
+        if (verifyMovie) {
+            val result = MetaRepo.movieDetail(ctx, item)
+            meta = result.meta
+            allowFilmweb = result.allowFilmweb
+        } else {
+            MetaRepo.extended(ctx, item, needAge = needAge)?.let { meta = it }
+        }
         metaDone = true
     }
-    val previewYear = meta?.year?.toIntOrNull() ?: item.year
+    val previewYear = item.year ?: meta?.year?.toIntOrNull()
     val filmwebDwell = if (embedded) 350L else 0L
-    val filmwebPreview = rememberFilmwebPreview(item, previewYear, dwellMs = filmwebDwell)
+    // An unresolved TMDB match must not quietly turn into a different Filmweb film either.
+    val useFilmweb = allowFilmweb
+    val filmwebPreview = if (useFilmweb) rememberFilmwebPreview(item, previewYear, dwellMs = filmwebDwell) else null
     val visibleMeta = filmwebPreviewMeta(filmwebPreview, meta, item.kind == Kind.SERIES)
-    val filmwebRating = rememberFilmwebRating(item, previewYear, dwellMs = filmwebDwell)
+    val filmwebRating = if (useFilmweb) rememberFilmwebRating(item, previewYear, dwellMs = filmwebDwell) else null
     val overview = visibleMeta?.overview
     val credits by produceState<Credits?>(null, meta?.tmdbId) {
         val m = meta

@@ -69,6 +69,34 @@ object MatchLogic {
     }
 
     /**
+     * Select a movie only when a full title (including an alternative title) identifies it.
+     * Popularity or result order cannot distinguish remakes with the same name. A provider's
+     * TMDB ID may disambiguate them, but only after the title and any known year agree.
+     */
+    fun pickVerified(
+        title: String,
+        year: Int?,
+        results: List<Candidate>,
+        aliasesById: Map<Int, List<String>>,
+        preferredId: Int? = null
+    ): Candidate? {
+        val wanted = norm(searchTitle(title)).takeIf { it.isNotEmpty() } ?: return null
+        val matching = results.asSequence().filter { it.id > 0 }.distinctBy { it.id }.filter { candidate ->
+            wanted == norm(candidate.name) || wanted == norm(candidate.original) ||
+                aliasesById[candidate.id].orEmpty().any { wanted == norm(it) }
+        }.toList()
+        val eligible = if (year == null) matching else {
+            val inYear = matching.filter { it.year?.toIntOrNull() == year }
+            // An undated result alone cannot verify a year supplied by the playlist. An explicit
+            // provider ID can identify that undated result, but a known conflicting year cannot.
+            if (inYear.isNotEmpty()) inYear else matching.filter { it.year.isNullOrBlank() && it.id == preferredId }
+        }
+        // A conflicting explicit provider ID is not a reason to silently choose another movie.
+        if (preferredId != null) return eligible.singleOrNull { it.id == preferredId }
+        return eligible.singleOrNull()
+    }
+
+    /**
      * Does a stored hit still fit? No if the playlist has more seasons than the series at TMDB
      * (typical for a wrong hit), or if neither name nor original name matches the title and there is a better one.
      */

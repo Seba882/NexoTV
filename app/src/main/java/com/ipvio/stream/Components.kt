@@ -38,11 +38,15 @@ class MetaState(val meta: Meta?, val done: Boolean)
 @Composable
 fun rememberMetaState(item: Item): MetaState {
     val ctx = LocalContext.current
+    val matchRevision = MetaRepo.matchRevision
     var m by remember(item.id) { mutableStateOf(MetaRepo.cached(item)) }
     var done by remember(item.id) {
         mutableStateOf(m != null || !MetaRepo.enabled() || item.kind == Kind.LIVE || MetaRepo.missed(item))
     }
-    LaunchedEffect(item.id) {
+    LaunchedEffect(item.id, matchRevision) {
+        // A corrected match must replace the older poster/logo when returning from details.
+        val corrected = MetaRepo.cached(item)
+        if (corrected != null && corrected.tmdbId != m?.tmdbId) { m = corrected; done = true }
         if (m == null && !done) {
             // Short pause: cards that only fly past while scrolling start no TMDB search (the effect is cancelled)
             kotlinx.coroutines.delay(250)
