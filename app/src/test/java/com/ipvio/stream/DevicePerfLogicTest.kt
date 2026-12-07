@@ -76,4 +76,13 @@ class DevicePerfLogicTest {
         // Provider images (not TMDB) stay as they are
         assertEquals("http://provider/logo.png", DevicePerfLogic.cardPoster("http://provider/logo.png", true))
     }
+
+    @Test
+    fun weakProfileLoadsOnlyVisibleGuideRows() {
+        for (tier in 0..2) {
+            assertEquals(0, DevicePerfLogic.profile(DevicePerfLogic.WEAK, tier).guidePrefetchLimit)
+            assertEquals(80, DevicePerfLogic.profile(DevicePerfLogic.AUTO, tier).guidePrefetchLimit)
+            assertEquals(80, DevicePerfLogic.profile(DevicePerfLogic.STRONG, tier).guidePrefetchLimit)
+        }
+    }
 }

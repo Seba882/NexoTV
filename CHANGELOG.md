@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Live TV opens independently of the movie and series catalogue. Movies and Series show provider categories while rankings load. The Weak device profile loads programme details for visible guide rows.
 - The TV guide shows saved XMLTV titles and times for the current and next two programmes while the full guide refreshes after startup.
 - Loading several playlists reuses the movie source index and releases old catalogue selections. Android diagnostics can report a system exit due to low memory, an unresponsive app, or a native crash.
 - Automatic intro skipping uses the current episode and seekable stream duration. It discards incompatible timing data and skips at most once per episode.

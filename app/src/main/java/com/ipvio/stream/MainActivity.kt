@@ -342,7 +342,7 @@ private fun AppContent() {
         if (all.isEmpty()) return@LaunchedEffect
         delay(StartupLogic.SOURCES_INDEX_DELAY_MS)
         // Leave the catalogue heap to the initial screen if several playlists are loaded or memory is tight.
-        if (PlaylistStore.sourceNames.size > 1 || Mem.heapTight(0.55)) return@LaunchedEffect
+        if (DevicePerf.profile.searchOnDemand || PlaylistStore.sourceNames.size > 1 || Mem.heapTight(0.55)) return@LaunchedEffect
         // Assigned only if this list is still the current one (a list change cancels the effect, and the result is dropped)
         val idx = withContext(VodBundle.worker) { Sources.buildIndex(all) { ensureActive() } }
         Sources.use(idx)
@@ -533,7 +533,7 @@ private fun AppContent() {
         LaunchedEffect(homeHidden) { if (homeHidden && homeFocus[0]) runCatching { focusManager.clearFocus(force = true) } }
         if (HomeKeepLogic.composeHome(homeBase, pageOnTop, homeHidden)) {
             KeepAliveBox(homeHidden, Modifier.fillMaxSize().onFocusChanged { homeFocus[0] = it.hasFocus }.screenEnter(tab)) { HomeScreen(
-                tab = tab, onTab = { goTab(it) }, states = states,
+                tab = tab, onTab = { goTab(it) }, states = states, liveChannels = liveAll,
                 liveLists = liveLists,
                 onLiveLists = { show -> liveLists = show; jumpTick++ },
                 guidePosition = guidePosition,

@@ -365,3 +365,12 @@ Format used by `behaviour-check.sh`: one line `- Marker: \`text\` in \`path\`` p
 - Marker: `Xmltv.startupFor(ch, variants)` in `app/src/main/java/com/ipvio/stream/PlayerGuide.kt`
 - Test steps: load an XMLTV guide containing at least four upcoming programmes including one long description. Force-stop NexoTV and relaunch it with a slow guide response. Verify that the saved titles appear first and the full listings and description appear after the refresh. Repeat with an unavailable and then a different guide URL.
 - Status: verified on an Android TV emulator with two channels, including one matched by name. The preview showed three titles per channel, the full refresh restored the fourth title and the long description, and HTTP 503 preserved the preview. A different guide URL did not display the previous source. Physical Fire TV testing is pending.
+
+### B-045 Live TV and catalogue startup (T-102)
+
+- Expected: Live TV can use the loaded channels without preparing movie or series rows. Movies and Series can show provider categories while rankings are being prepared. In the Weak device profile, the guide loads the programme as rows enter view.
+- Marker: `val live = if (tv) liveChannels else catalogue.live` in `app/src/main/java/com/ipvio/stream/HomeScreen.kt`
+- Marker: `val catalogue = enriched ?: base ?: EMPTY_HOME` in `app/src/main/java/com/ipvio/stream/HomeScreen.kt`
+- Marker: `if (standalone || prefetchLimit == 0)` in `app/src/main/java/com/ipvio/stream/PlayerGuide.kt`
+- Test steps: start the app in Live TV with a large mixed playlist. Open Movies and its categories. While playing live, open the guide and scroll to a channel outside the initial view. Check that its schedule still appears.
+- Status: an Android TV emulator opened the guide from a cold start, showed eight movie categories with 12,000 titles and returned to the guide. A unit test covers the guide prefetch limit. The in-player guide and playback performance on Fire TV remain to be tested.
