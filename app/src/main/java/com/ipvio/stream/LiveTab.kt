@@ -98,7 +98,9 @@ private object LiveRecCache {
 private fun FocusedBackdrop(focused: State<Item?>, modifier: Modifier) { LiveBackdrop(focused.value, modifier) }
 
 @Composable
-private fun FocusedNowPanel(focused: State<Item?>, fallback: Item?, compact: Boolean = false) { LiveNowPanel(focused.value ?: fallback, compact = compact) }
+private fun FocusedNowPanel(focused: State<Item?>, fallback: Item?, variants: Map<String, List<Item>>, compact: Boolean = false) {
+    LiveNowPanel(focused.value ?: fallback, compact = compact, variants = variants)
+}
 
 @Composable
 fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: List<Item>, onOpen: (Item) -> Unit, onPlayNow: (Item) -> Unit, onGuide: () -> Unit) {
@@ -611,7 +613,7 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
             Box(Modifier.weight(1.1f).fillMaxHeight().padding(start = dpx(30), end = dpx(60), top = dpx(if (sel == "SEARCH") 70 else 150))) {
                 if (sel == "SEARCH") Column(Modifier.fillMaxSize()) {
                     // Compact info on top, then the input field directly above the keyboard (the field has room, the info is smaller)
-                    Box(Modifier.weight(1f).fillMaxWidth()) { FocusedNowPanel(focusedState, list.firstOrNull(), compact = true) }
+                    Box(Modifier.weight(1f).fillMaxWidth()) { FocusedNowPanel(focusedState, list.firstOrNull(), variantsOf, compact = true) }
                     Spacer(Modifier.height(10.dp))
                     // Setting "device keyboard" (Wishbox): a normal text field opens Gboard & co. (all languages, voice input)
                     if (AppSettings.systemKeyboard) Field(
@@ -632,7 +634,7 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
                             firstKey = kbFirst, onFocusChange = {}, onRight = { true }
                         )
                     }
-                } else FocusedNowPanel(focusedState, list.firstOrNull())
+                } else FocusedNowPanel(focusedState, list.firstOrNull(), variantsOf)
             }
                     }
 }
@@ -709,17 +711,7 @@ private fun ChannelLine(item: Item, modifier: Modifier, inList: ChList?, onNewLi
     Box {
     if (menu) ChannelMenu(item, inList, onNewList, variants, onVariant, favShown) { menu = false }
     val shape = RoundedCornerShape(DS.RadiusM)
-    // Wait briefly before loading the guide data: rows that only fly past while scrolling are cancelled and cost nothing
-    // While Up/Down is held no guide data is loaded: the row would grow by two lines and the list would re-measure while it scrolls
-    // Start with the cached guide data: a row that comes into view is composed once with its program, not first empty
-    fun cached() = Epg.peek(item) ?: Xmltv.startupFor(item, variants).orEmpty()
-    val epg by produceState(cached(), item.id, variants, Xmltv.revision) {
-        value = cached()
-        if (Epg.current(value) != null) return@produceState
-        kotlinx.coroutines.delay(150)
-        while (LiveHold.active()) kotlinx.coroutines.delay(120)
-        value = Epg.now(item, variants)
-    }
+    val guide = rememberChannelGuide(item, variants)
     // Round 17b: the selected channel floats forward as light glass with a shadow (instead of a frame)
     val sc by androidx.compose.animation.core.animateFloatAsState(if (f) focusScale(1.03f) else 1f, label = "chl")
     val dims = ROW_DIMS[General.channelRowSize.coerceIn(0, 2)]
@@ -736,7 +728,7 @@ private fun ChannelLine(item: Item, modifier: Modifier, inList: ChList?, onNewLi
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        ChannelLineContent(item, epg, variants.size, dims)
+        ChannelLineContent(item, guide, variants.size, dims)
     }
     }
 }
@@ -747,9 +739,9 @@ private fun ChannelLine(item: Item, modifier: Modifier, inList: ChList?, onNewLi
  * formatting and the favorite, catch-up and dead-link checks do not run again on every focus move.
  */
 @Composable
-private fun RowScope.ChannelLineContent(item: Item, epg: List<EpgEntry>, variantCount: Int, dims: RowDims) {
-    val nowE = Epg.current(epg)
-    val nextE = epg.firstOrNull { nowE != null && it.start >= nowE.end }
+private fun RowScope.ChannelLineContent(item: Item, guide: ChannelNowNext?, variantCount: Int, dims: RowDims) {
+    val nowE = guide?.current
+    val nextE = guide?.next?.firstOrNull()
     ChannelLogo(item.logo, item.title, dims.logo)
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(dims.gap)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -770,7 +762,7 @@ private fun RowScope.ChannelLineContent(item: Item, epg: List<EpgEntry>, variant
                 Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(Accent2))
             }
             if (nextE != null) Text(raw = true, text = "${hhmm(nextE.start)}  ${nextE.title}", color = Muted, fontSize = dims.epg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        } else Text(raw = true, text = ShowName.of(item.group), color = Muted, fontSize = dims.epg, maxLines = 1)
+        } else Text(raw = true, text = channelGuideSubtitle(guide), color = Muted, fontSize = dims.epg, maxLines = 1)
     }
     if (Catchup.version >= 0 && Catchup.has(item)) AppIcon(AIcon.Catchup, Accent2, size = dims.icon)
     // DeadLinks.count is read as a change signal (same pattern as Catchup.version): isDead itself is a plain map lookup

@@ -224,19 +224,19 @@ fun ChannelOverlay(
     val guideVariants = variants[fc?.id] ?: if (fc?.id == curId) {
         variants[chanList.getOrNull(startIdx)?.id].orEmpty()
     } else emptyList()
-    // Program of the highlighted channel: only after a short pause and not while Up/Down is held (before, every step started a request)
-    fun cachedFocus(item: Item) = EpgFull.peek(item) ?: Xmltv.startupFor(item, guideVariants)
-    val fe by key(fc?.id) {
-        produceState(fc?.let(::cachedFocus), Xmltv.revision, guideVariants) {
-            if (fc == null) return@produceState
-            value = cachedFocus(fc)
-            if (Xmltv.startupFor(fc, guideVariants) != null || Epg.current(value.orEmpty()) != null) return@produceState
+    val focusedGuide = fc?.let { rememberChannelGuide(it, guideVariants) }
+    val currentShow = focusedGuide?.current
+    val detailedShow = if (fc != null && currentShow != null && currentShow.desc.isBlank()) key(fc, currentShow, guideVariants, Xmltv.revision) {
+        // Some short feeds omit the description. Only the focused programme needs that extra detail.
+        val detail by produceState<EpgEntry?>(null) {
             kotlinx.coroutines.delay(250)
             while (LiveHold.active()) kotlinx.coroutines.delay(100)
-            value = Xmltv.startupFor(fc, guideVariants) ?: EpgFull.get(fc, guideVariants)
+            value = Epg.visibleDescription(fc, guideVariants, currentShow)
         }
-    }
-    val nowE = Epg.current(fe.orEmpty())
+        detail
+    } else currentShow
+    val nowE = detailedShow ?: currentShow
+    val guideReady = focusedGuide != null && (currentShow == null || detailedShow != null)
     val hasDescription = fc != null && nowE?.desc?.isNotBlank() == true
     val readFocus = remember { FocusRequester() }
     var readFocused by remember { mutableStateOf(false) }
@@ -307,7 +307,7 @@ fun ChannelOverlay(
                         true
                     }
                     else if (e.key == Key.DirectionRight && !showCats && !inHeader) {
-                        if (readFocused || fc == null || (fe != null && !hasDescription)) onClose()
+                        if (readFocused || fc == null || (guideReady && !hasDescription)) onClose()
                         else if (hasDescription) runCatching { readFocus.requestFocus() }
                         true
                     }
@@ -384,10 +384,13 @@ fun ChannelOverlay(
             ) {
                 itemsIndexed(chanList, key = { i, ch -> "${ch.id}#$i" }, contentType = { _, _ -> "ch" }) { i, it ->
                     val focus = if (i == startIdx || (startIdx < 0 && i == 0)) chanFocus else remember { FocusRequester() }
+                    val rowVariants = variants[it.id].orEmpty()
+                    val showFocused = it.id == fc?.id || (fc?.id == curId && i == startIdx)
+                    val guide = if (showFocused) focusedGuide else rememberChannelGuide(it, rowVariants)
                     ChannelRow(
-                        it, i == startIdx, Modifier.focusRequester(focus),
+                        it, i == startIdx, guide, Modifier.focusRequester(focus),
                         onFocus = { lastChannelFocus = focus; onFocusedCh(it); jumpScope.launch { holdJump(ls, i) } },
-                        variants = variants[it.id].orEmpty(),
+                        variants = rowVariants,
                         onVariant = { variant -> onPick(variant, LiveBundleLogic.withVariant(chanList, it, variant)) }
                     ) { onPick(it, chanList) }
                 }
@@ -412,7 +415,7 @@ fun ChannelOverlay(
                             Text(raw = true, text = ShowName.of(fc.title), color = Muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             if (nowE != null) Text("${hhmm(nowE.start)}–${hhmm(nowE.end)}", color = Accent2, fontSize = 14.sp, fontWeight = FontWeight.Bold, style = TNUM, maxLines = 1)
                         }
-                        Text(raw = true, text = nowE?.title ?: Lang.tr(if (fe == null) "lädt …" else "Kein Programm für diesen Sender"),
+                        Text(raw = true, text = nowE?.title ?: channelGuideSubtitle(focusedGuide),
                             color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Box(Modifier.padding(top = 3.dp, bottom = 3.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50))) {
                             if (nowE != null) {
@@ -461,22 +464,13 @@ private fun PCatRow(
 
 @Composable
 private fun ChannelRow(
-    item: Item, current: Boolean, modifier: Modifier, onFocus: () -> Unit,
+    item: Item, current: Boolean, guide: ChannelNowNext?, modifier: Modifier, onFocus: () -> Unit,
     variants: List<Item>, onVariant: (Item) -> Unit, onClick: () -> Unit
 ) {
     val ctx = LocalContext.current
     var f by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(DS.RadiusS)
-    // Cached program at once; otherwise wait briefly and not while Up/Down is held (rows that fly past load nothing)
-    fun cached() = Epg.peek(item) ?: Xmltv.startupFor(item, variants).orEmpty()
-    val epg by produceState(cached(), item.id, variants, Xmltv.revision) {
-        value = cached()
-        if (Epg.current(value) != null) return@produceState
-        kotlinx.coroutines.delay(150)
-        while (LiveHold.active()) kotlinx.coroutines.delay(120)
-        value = Epg.now(item, variants)
-    }
-    val nowE = Epg.current(epg)
+    val nowE = guide?.current
     var menu by remember { mutableStateOf(false) }
     if (menu) Box { ChannelMenu(item, null, null, variants, onVariant) { menu = false } }
     Row(
@@ -502,7 +496,7 @@ private fun ChannelRow(
                 ShowName.liveChannel(item, variants.isNotEmpty()), color = if (f) PT.Ink else Color.White, fontSize = 17.sp,
                 fontWeight = if (current || f) FontWeight.ExtraBold else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, raw = true
             )
-            Text(raw = true, text = nowE?.let { "${hhmm(it.start)}  ${it.title}" } ?: ShowName.of(item.group),
+            Text(raw = true, text = channelGuideSubtitle(guide),
                 color = if (f) PT.InkSoft else if (nowE != null) Accent2 else Muted, fontSize = 13.sp,
                 style = TNUM, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50))) {

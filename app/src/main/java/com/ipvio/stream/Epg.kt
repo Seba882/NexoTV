@@ -1,7 +1,6 @@
 package com.ipvio.stream
 
 import android.content.Context
-import android.util.Base64
 import android.util.Xml
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -340,7 +339,12 @@ class LruCache<K, V>(private val max: Int) {
 
 object Epg {
     private val cache = LruCache<String, Pair<Long, List<EpgEntry>>>(400)
-    fun trim() = cache.clear()
+    // Remember full-table fallbacks (including misses) briefly to avoid re-querying on each focus change.
+    private val visibleCache = LruCache<Pair<Long, String>, Pair<Long, List<EpgEntry>>>(250)
+    private val visibleGeneration = java.util.concurrent.atomic.AtomicLong()
+    private val visibleLocks = Array(32) { Mutex() }
+    private val visibleTableGate = Semaphore(2)
+    @Synchronized fun trim() { visibleGeneration.incrementAndGet(); cache.clear(); visibleCache.clear() }
     private val LIVE_RE = Regex("""^(https?://[^/]+)/(?:live/)?([^/]+)/([^/]+)/(\d+)(?:\.\w+)?(?:\?.*)?$""")
 
     fun supported(item: Item): Boolean = LIVE_RE.matches(item.url) || Xmltv.hasItem(item)
@@ -349,17 +353,6 @@ object Epg {
     internal fun xtreamApi(item: Item, action: String): String? {
         val p = LIVE_RE.find(item.url)?.groupValues ?: return null
         return "${p[1]}/player_api.php?username=${p[2]}&password=${p[3]}&action=$action&stream_id=${p[4]}"
-    }
-
-    /** Xtream delivers title and description Base64-encoded, but some providers in plain text. */
-    private fun decode(s: String): String {
-        if (s.isBlank()) return ""
-        return try {
-            val d = String(Base64.decode(s, Base64.DEFAULT), Charsets.UTF_8)
-            if (d.isBlank() || d.contains('\uFFFD')) s else d
-        } catch (e: Exception) {
-            s
-        }
     }
 
     /** Reads "epg_listings" of an Xtream response; broken entries are skipped. Result sorted by start time. */
@@ -372,7 +365,7 @@ object Epg {
                 val s = o.optString("start_timestamp").toLongOrNull() ?: continue
                 val e = o.optString("stop_timestamp").toLongOrNull() ?: continue
                 if (!epgSane(s, e) || !keep(s, e)) continue
-                out.add(EpgEntry(decode(o.optString("title")), decode(o.optString("description")), s, e))
+                out.add(EpgEntry(decodeXtreamText(o.optString("title")), decodeXtreamText(o.optString("description")), s, e))
             }
         } catch (e: Exception) {
         }
@@ -418,6 +411,98 @@ object Epg {
     fun peek(item: Item): List<EpgEntry>? {
         val c = cache[item.id] ?: return null
         return if (System.currentTimeMillis() - c.first < 120_000) c.second else null
+    }
+
+    private fun visibleResult(item: Item) = visibleCache[visibleGeneration.get() to item.url]
+        ?.takeIf { System.currentTimeMillis() - it.first < 120_000 }?.second
+
+    /** Composition reads at most eight short entries. Archive scans are kept on the worker dispatcher. */
+    internal fun initialVisibleGuide(item: Item, now: Long): ChannelNowNext? {
+        val small = visibleResult(item)?.takeIf { it.isNotEmpty() } ?: Xmltv.startupFor(item)
+            ?: peek(item)?.take(8) ?: return null
+        return ChannelNowNext.at(small, now)
+    }
+
+    /** A full guide or a saved preview can already contain the programme missing from the short provider feed. */
+    private fun cachedVisibleGuide(item: Item, now: Long): ChannelNowNext? {
+        var upcoming: ChannelNowNext? = null
+        for (rows in listOf(Xmltv.forItem(item), Xmltv.startupFor(item), EpgFull.peek(item), visibleResult(item), peek(item))) {
+            if (rows.isNullOrEmpty()) continue
+            val guide = ChannelNowNext.at(rows, now)
+            if (guide.current != null) return guide
+            if (upcoming == null && guide.next.isNotEmpty()) upcoming = guide
+        }
+        return upcoming
+    }
+
+    private fun visibleLock(item: Item) = visibleLocks[Math.floorMod(item.url.hashCode(), visibleLocks.size)]
+
+    /** Caller holds this stream's lock. */
+    private suspend fun visibleTable(item: Item, now: Long): List<EpgEntry> {
+        visibleResult(item)?.let { return it }
+        val key = visibleGeneration.get() to item.url
+        val url = xtreamApi(item, "get_simple_data_table") ?: return emptyList()
+        val rows = visibleTableGate.withPermit { streamPreview(url, now) }
+        visibleCache[key] = System.currentTimeMillis() to rows
+        return rows
+    }
+
+    /** Reading directly from the socket also bounds memory with providers that ignore the short guide's limit. */
+    private suspend fun streamPreview(url: String, now: Long): List<EpgEntry> = EpgNet.gate.withPermit {
+        withContext(Dispatchers.IO) {
+            val context = currentCoroutineContext()
+            try {
+                EpgNet.client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                    val body = response.body
+                    if (!response.isSuccessful || body == null) emptyList()
+                    else readXtreamGuidePreview(body.charStream(), now) { context.ensureActive() }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+
+    internal suspend fun visibleGuide(item: Item, variants: List<Item>): ChannelNowNext = withContext(Dispatchers.Default) {
+        val now = System.currentTimeMillis() / 1000
+        visibleChannelGuide(item, variants, { cachedVisibleGuide(it, now) }, { LIVE_RE.matches(it.url) }) { channel ->
+            // A simultaneous lookup by the focused panel and the visible row shares the same provider result.
+            visibleLock(channel).withLock {
+                val nowMs = System.currentTimeMillis()
+                val sec = nowMs / 1000
+                visibleResult(channel)?.let { return@withLock ChannelNowNext.at(it, sec) }
+                val generation = visibleGeneration.get()
+                val short = peek(channel) ?: xtreamApi(channel, "get_short_epg")?.let { url ->
+                    val rows = streamPreview("$url&limit=8", sec)
+                    synchronized(this@Epg) {
+                        if (rows.isNotEmpty() && generation == visibleGeneration.get()) cache[channel.id] = nowMs to rows
+                    }
+                    rows
+                }.orEmpty()
+                val rows = fillCurrentProgramme(short, sec) { visibleTable(channel, sec) }
+                ChannelNowNext.at(rows, System.currentTimeMillis() / 1000)
+            }
+        }
+    }
+
+    internal suspend fun visibleDescription(item: Item, variants: List<Item>, programme: EpgEntry): EpgEntry = withContext(Dispatchers.Default) {
+        val candidates = (listOf(item) + variants).distinctBy { it.id }
+        fun detail(rows: List<EpgEntry>?) = rows?.firstOrNull {
+            it.start == programme.start && it.title == programme.title && it.desc.isNotBlank()
+        }
+        for (channel in candidates) {
+            val match = detail(Xmltv.forItem(channel)) ?: detail(EpgFull.peek(channel))
+                ?: detail(visibleResult(channel)) ?: detail(Xmltv.startupFor(channel)) ?: detail(peek(channel))
+            if (match != null) return@withContext match
+        }
+        for (channel in guideProviderStreams(candidates) { LIVE_RE.matches(it.url) }) {
+            currentCoroutineContext().ensureActive()
+            val rows = visibleLock(channel).withLock { visibleTable(channel, System.currentTimeMillis() / 1000) }
+            detail(rows)?.let { return@withContext it }
+        }
+        programme
     }
 
     fun current(list: List<EpgEntry>): EpgEntry? {

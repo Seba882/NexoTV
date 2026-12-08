@@ -1,7 +1,8 @@
 package com.ipvio.stream
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -9,32 +10,70 @@ import kotlinx.coroutines.withContext
 
 /** Group catalogue cards without doing a full category pass on the UI thread. */
 @Composable
-internal fun bundledMovieCards(items: List<Item>, preferFirst: Boolean = false): List<Item> {
-    if (!General.bundleVod || items.size <= 1 || !remember(items) { items.any { it.kind == Kind.MOVIE } }) return items
-    val result = produceState<Pair<List<Item>, List<Item>>?>(null, items, preferFirst) {
-        value = items to withContext(VodBundle.worker) { VodBundle.bundle(items, preferFirst) { ensureActive() }.list }
-    }.value
-    return result?.takeIf { it.first == items }?.second.orEmpty()
+internal fun bundledMovieCards(
+    items: List<Item>, preferFirst: Boolean = false,
+    cache: LastResults<List<Item>>? = null, limit: Int = Int.MAX_VALUE,
+    group: MovieShelfCache.Group? = null,
+): List<Item> {
+    if (!General.bundleVod || items.size <= 1) return items
+    val hasMovies = remember(CatalogueInput(items), limit) {
+        items.asSequence().take(limit).any { it.kind == Kind.MOVIE }
+    }
+    if (!hasMovies) return items
+    val rows = cache ?: remember { LastResults<List<Item>>() }
+    val options = CardOptions(preferFirst, limit, General.ownTags, MetaRepo.matchRevision)
+    // History and trending rebuild short lists of the same catalogue items when a tab reopens.
+    // Large category lists are compared only by reference, so a warm read never walks the category.
+    val short = cache != null && items.size <= HOME_ROW_CARD_LIMIT
+    // A named shelf's cache already belongs to the playlist and source/privacy selection.
+    // Keeping its entire source list as a key would pin all those references when leaving Movies.
+    val input = if (short || group != null) rows else items
+    val key = when {
+        group != null -> options to group
+        short -> options to items
+        else -> options
+    }
+    return cachedMovieWork(rows, input, key) { checkpoint ->
+        VodBundle.bundle(items, preferFirst, limit, checkpoint).list
+    }.orEmpty()
+}
+
+private data class CardOptions(val preferFirst: Boolean, val limit: Int, val ownTags: String, val matchRevision: Int)
+
+/** Only compare large catalogue inputs by identity, including when Compose restarts a pending calculation. */
+private class CatalogueInput(private val value: Any) {
+    override fun equals(other: Any?) = other is CatalogueInput && value === other.value
+    override fun hashCode() = System.identityHashCode(value)
+}
+
+@Composable
+internal fun <T : Any> cachedMovieWork(
+    cache: LastResults<T>, input: Any, options: Any, build: (() -> Unit) -> T,
+): T? {
+    cache.peek(input, options)?.let { return it }
+    val pending = remember(cache, CatalogueInput(input), options) { mutableStateOf<T?>(null) }
+    LaunchedEffect(pending) {
+        pending.value = withContext(VodBundle.worker) {
+            cache.get(input, options) { build { ensureActive() }.also { ensureActive() } }
+        }
+    }
+    return pending.value
 }
 
 /** Movie groups for the catalogue and the recent row. */
 object VodBundle {
     internal val worker = Dispatchers.Default.limitedParallelism(1)
-    private class Cached(val source: List<Item>, val result: VodBundleLogic.Result)
-    @Volatile private var browse: Cached? = null
+    private val browse = LastResults<VodBundleLogic.Result>()
 
     /** Bundled catalogue, computed off the main thread. */
-    fun of(items: List<Item>, checkpoint: () -> Unit = {}): VodBundleLogic.Result {
-        browse?.takeIf { it.source === items }?.let { return it.result }
-        val n = bundle(items, checkpoint = checkpoint)
-        checkpoint()
-        browse = Cached(items, n)
-        return n
-    }
+    fun of(items: List<Item>, metadataVersion: Int = Classifier.version, checkpoint: () -> Unit = {}): VodBundleLogic.Result =
+        browse.get(items, Triple(LangTagLogic.providerTags, MetaRepo.matchRevision, metadataVersion)) {
+            bundle(items, checkpoint = checkpoint).also { checkpoint() }
+        }
 
-    internal fun bundle(items: List<Item>, preferFirst: Boolean = false, checkpoint: () -> Unit = {}): VodBundleLogic.Result =
-        VodBundleLogic.bundle(items, preferFirst, MetaRepo::cachedMovieTmdbId, checkpoint)
+    internal fun bundle(items: List<Item>, preferFirst: Boolean = false, limit: Int = Int.MAX_VALUE, checkpoint: () -> Unit = {}): VodBundleLogic.Result =
+        VodBundleLogic.bundle(items, preferFirst, MetaRepo::cachedMovieTmdbId, limit, checkpoint)
 
-    internal fun clear() { browse = null }
+    internal fun clear() = browse.clear()
 
 }

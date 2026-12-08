@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- The live channel list shows the current programme from the guide, including information available on another quality variant. It labels an upcoming programme or a missing schedule when the current title is unavailable.
+- Movies prepares the first provider row before the full catalogue rankings and reuses recently displayed movie rows when returning to the tab.
+- Moving to another movie while a trailer plays stops the previous preview and keeps the player ready for the next selection.
 - Live TV opens independently of the movie and series catalogue. Movies and Series show provider categories while rankings load. The Weak device profile loads programme details for visible guide rows.
 - The TV guide shows saved XMLTV titles and times for the current and next two programmes while the full guide refreshes after startup.
 - Loading several playlists reuses the movie source index and releases old catalogue selections. Android diagnostics can report a system exit due to low memory, an unresponsive app, or a native crash.

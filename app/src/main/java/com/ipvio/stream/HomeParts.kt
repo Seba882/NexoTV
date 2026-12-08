@@ -610,6 +610,7 @@ const val CARD_POSTER = 0
 const val CARD_LAND = 1
 /** Top 10 row: cover with a huge rank number in front (round 17b) */
 const val CARD_TOP10 = 2
+internal const val HOME_ROW_CARD_LIMIT = 60
 
 /** Row with title and "Show all →": channel, landscape or poster cards in equally wide columns. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -624,7 +625,7 @@ fun CardRow(
     // Highlight stays in the middle (round 15/16): the row slides through under the highlight
     var cur by remember { mutableIntStateOf(-1) }
     CenterFollow(state, cur)
-    val shownList = remember(list) { list.take(60) }   // same list object across recompositions
+    val shownList = remember(list) { list.take(HOME_ROW_CARD_LIMIT) }
     Column {
         RowTitle(title, linkReq, firstCard, raw = raw, upReq = upReq, leftReq = leftReq, rowState = state, onAll = onAll)
         // Enough space above/below for the enlargement on highlight (otherwise the cover is cropped)

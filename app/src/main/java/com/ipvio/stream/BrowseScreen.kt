@@ -171,7 +171,7 @@ private fun filterAndSort(items: List<Item>, k: BrowseKey, keep: ((Item) -> Bool
         // A title with no genre can pass exclusions, but cannot match an included genre.
         (k.genre == null || k.genre in genres) && (k.notGenres.isEmpty() || genres.none { it in k.notGenres })
     }
-    val bundle = if (k.bundleVod) VodBundle.of(if (matches.size == source.size) source else matches, checkpoint) else null
+    val bundle = if (k.bundleVod) VodBundle.of(if (matches.size == source.size) source else matches, k.ver, checkpoint) else null
     val f = bundle?.list ?: matches
     return when (k.sort) {
         0 -> RecentSortLogic.newestFirst(f) { bundle?.addedAt(it) ?: it.added }
@@ -618,6 +618,7 @@ private fun CinemaView(
                         it0, all, onPlay = { url, ti, pos -> onPlay(it0, ti, url, pos) },
                         onPerson = onPerson, onOpenItem = onOpen, onBack = {},
                         embedded = true, autoFocus = open, showActions = open,
+                        previewSelected = list.getOrNull(cur)?.id == it0.id,
                         onTopUp = { open = false; scope.launch { delay(60); runCatching { posterReq.requestFocus() } } }
                     )
                 }
