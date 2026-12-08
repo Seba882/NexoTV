@@ -2,14 +2,15 @@ package com.ipvio.stream
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
-import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -51,12 +52,116 @@ private const val REVEAL_DELAY_MS = 800L
  */
 private const val EXTRA_HEIGHT = 0.6f
 
-private fun activityOf(c: Context): ComponentActivity? =
-    generateSequence(c) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<ComponentActivity>().firstOrNull()
+private fun activityOf(c: Context): MainActivity? =
+    generateSequence(c) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<MainActivity>().firstOrNull()
 
 /** Place of the trailer (root coordinates) while it plays under the page; backgrounds leave it out. */
 object TrailerHole {
     var rect by mutableStateOf<Rect?>(null)
+        private set
+
+    private var owner: TrailerLogic.PreviewPage? = null
+    internal fun update(page: TrailerLogic.PreviewPage, bounds: Rect?) {
+        if (bounds == null && owner !== page) return
+        owner = page.takeIf { bounds != null }
+        rect = bounds
+    }
+}
+
+/** One underlay per activity. Changing focus unloads the media and keeps the empty WebView for the next preview. */
+internal class TrailerPreviewHost {
+    private var view: WebView? = null
+    private var active: TrailerLogic.PreviewPage? = null
+    private var onRendererGone: (() -> Unit)? = null
+    private var sequence = 0L
+
+    fun newPage() = TrailerLogic.PreviewPage(++sequence)
+
+    fun present(
+        content: FrameLayout, lp: FrameLayout.LayoutParams, page: TrailerLogic.PreviewPage,
+        way: TrailerLogic.Attempt, onUnavailable: () -> Unit, onMessage: (String) -> Unit,
+    ) {
+        val w = view ?: WebView(content.context).apply {
+            isFocusable = false
+            isFocusableInTouchMode = false
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            setBackgroundColor(android.graphics.Color.BLACK)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean =
+                    request?.isForMainFrame != false
+
+                override fun onPageFinished(view: WebView, url: String) {
+                    view.clearHistory()
+                }
+
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    if (view === this@TrailerPreviewHost.view) {
+                        val notify = onRendererGone
+                        release()
+                        notify?.invoke()
+                    }
+                    return true
+                }
+            }
+            // Below Compose: TV devices may show only audio with the WebView inside the Compose surface.
+            content.addView(this, 0, lp)
+            view = this
+        }
+        val old = w.layoutParams as FrameLayout.LayoutParams
+        if (old.width != lp.width || old.height != lp.height || old.leftMargin != lp.leftMargin || old.topMargin != lp.topMargin) {
+            w.layoutParams = lp
+        }
+        if (active === page) return
+        active?.let { TrailerHole.update(it, null) }
+        active = page
+        onRendererGone = onUnavailable
+        w.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(m: ConsoleMessage?): Boolean {
+                if (active === page) page.message(m?.message())?.let(onMessage)
+                return true
+            }
+        }
+        w.visibility = View.VISIBLE
+        w.onResume()
+        w.loadDataWithBaseURL(way.baseUrl, page.html(way), "text/html", "utf-8", null)
+    }
+
+    fun reveal(page: TrailerLogic.PreviewPage, bounds: Rect?) {
+        if (active === page) TrailerHole.update(page, bounds)
+    }
+
+    fun stop(page: TrailerLogic.PreviewPage) {
+        if (active !== page) return
+        TrailerHole.update(page, null)
+        active = null
+        onRendererGone = null
+        view?.apply {
+            webChromeClient = null
+            visibility = View.INVISIBLE
+            // A blank navigation unloads both an HTML video and a cross-origin YouTube iframe, including their audio.
+            loadUrl("about:blank")
+            onPause()
+        }
+    }
+
+    fun releaseIfIdle() {
+        if (active == null) release()
+    }
+
+    fun release() {
+        active?.let { TrailerHole.update(it, null) }
+        active = null
+        onRendererGone = null
+        view?.let {
+            (it.parent as? ViewGroup)?.removeView(it)
+            it.destroy()
+        }
+        view = null
+    }
 }
 
 /** Background in [color] with a hole where the trailer plays under the page ([TrailerHole]). */
@@ -105,8 +210,8 @@ fun TrailerPreview(
 ) {
     val ctx = LocalContext.current
     val activity = remember(ctx) { activityOf(ctx) }
-    var resumed by remember { mutableStateOf(true) }
     val lifecycle = activity?.lifecycle
+    var resumed by remember(lifecycle) { mutableStateOf(lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true) }
     DisposableEffect(lifecycle) {
         val obs = LifecycleEventObserver { _, ev ->
             when (ev) {
@@ -154,24 +259,17 @@ fun TrailerPreview(
         shown = true
     }
     if (way == null) return
-    val content = remember(activity) { activity?.findViewById<FrameLayout>(android.R.id.content) } ?: return
+    val host = activity?.trailerPreviews ?: return
+    val content = remember(activity) { activity.findViewById<FrameLayout>(android.R.id.content) } ?: return
     androidx.compose.runtime.key(item.id, way) {
         val n = attempt
-        val holder = remember { arrayOfNulls<WebView>(1) }
+        val page = remember(host) { host.newPage() }
         var box by remember { mutableStateOf<Rect?>(null) }
-        DisposableEffect(Unit) {
-            onDispose {
-                TrailerHole.rect = null
-                holder[0]?.let { w ->
-                    (w.parent as? ViewGroup)?.removeView(w)
-                    w.stopLoading(); w.loadUrl("about:blank"); w.destroy()
-                }
-                holder[0] = null
-            }
-        }
+        DisposableEffect(host, page) { onDispose { host.stop(page) } }
         val source = if (way.filmweb) "Filmweb" else "YouTube way ${n + 1}"
         val edges = if (shown && blendIntoBackground) Modifier.trailerEdgeFade(Bg) else Modifier
         Spacer(modifier.then(edges).onGloballyPositioned { lc ->
+            if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@onGloballyPositioned
             box = lc.boundsInRoot()
             val b = lc.boundsInWindow()
             val loc = IntArray(2).also { content.getLocationInWindow(it) }
@@ -181,40 +279,18 @@ fun TrailerPreview(
             val lp = FrameLayout.LayoutParams(b.width.toInt(), b.height.toInt() + extra).apply {
                 leftMargin = b.left.toInt() - loc[0]; topMargin = b.top.toInt() - loc[1] - extra / 2
             }
-            val w = holder[0] ?: WebView(content.context).apply {
-                isFocusable = false
-                isFocusableInTouchMode = false
-                setBackgroundColor(android.graphics.Color.BLACK)
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.mediaPlaybackRequiresUserGesture = false
-                webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean =
-                        request?.isForMainFrame != false
+            host.present(content, lp, page, way, onUnavailable = { done = true }) { msg ->
+                TrailerLogic.diagLine(msg)?.let { Diag.report("$it (preview $source)") }
+                if (TrailerLogic.isPlaying(msg)) playing = true
+                when {
+                    way.filmweb && TrailerLogic.isFilmwebError(msg) -> if (attempt == n) attempt++
+                    TrailerLogic.isEnded(msg) || TrailerLogic.isVideoBlocked(TrailerLogic.playerError(msg)) -> done = true
                 }
-                webChromeClient = object : WebChromeClient() {
-                    override fun onConsoleMessage(m: ConsoleMessage?): Boolean {
-                        val msg = m?.message()
-                        TrailerLogic.diagLine(msg)?.let { Diag.report("$it (preview $source)") }
-                        if (TrailerLogic.isPlaying(msg)) playing = true
-                        when {
-                            way.filmweb && TrailerLogic.isFilmwebError(msg) -> if (attempt == n) attempt++
-                            TrailerLogic.isEnded(msg) || TrailerLogic.isVideoBlocked(TrailerLogic.playerError(msg)) -> done = true
-                        }
-                        return true
-                    }
-                }
-                loadDataWithBaseURL(way.baseUrl, way.html, "text/html", "utf-8", null)
-                holder[0] = this
-                // Index 0: under the Compose view, so the page is drawn on top
-                content.addView(this, 0, lp)
             }
-            val old = w.layoutParams as? FrameLayout.LayoutParams
-            if (old != null && (old.width != lp.width || old.height != lp.height || old.leftMargin != lp.leftMargin || old.topMargin != lp.topMargin)) w.layoutParams = lp
         })
         // Read in composition (not only inside SideEffect), so a change of "shown" or of the place recomposes and the hole follows
         val hole = if (shown) box else null
-        SideEffect { TrailerHole.rect = hole }
+        SideEffect { host.reveal(page, hole) }
         LaunchedEffect(hole != null) { if (hole != null) Diag.report("Trailer preview: picture shown ($source)") }
     }
 }

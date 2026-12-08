@@ -1,11 +1,54 @@
 package com.ipvio.stream
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VodBundleLogicTest {
     private fun m(id: String, t: String, y: Int?, q: String? = null, added: Long = 0) =
         Item(id, Kind.MOVIE, t, y, "http://x/$id", null, "g", quality = q, added = added)
+
+    @Test fun moviePreviewsSurviveUnscopedHomeAndRespectVisibility() {
+        val all = listOf(m("one", "One", 2024), m("two", "Two", 2024).copy(src = 1))
+        val caches = MovieShelfCache.Selections()
+        val selected = MovieShelfCache.Selection(setOf(1), noAdult = false, privateVersion = 0, profile = 0)
+        val movies = caches.get(all, selected)
+        val group = MovieShelfCache.Group("Action", byGenre = false, metadataVersion = 1)
+        val visible = listOf(all.last())
+        movies.groups.get(movies.groups, group) { visible }
+        movies.recent.get(movies, 1) { 1 to visible }
+
+        val home = caches.get(all, selected.copy(sources = emptySet()))
+        assertNull(home.groups.peek(home.groups, group))
+        assertSame(movies, caches.get(all, selected))
+        assertSame(visible, movies.groups.peek(movies.groups, group))
+        assertSame(visible, movies.recent.peek(movies, 1)?.second)
+        for (changed in listOf(selected.copy(noAdult = true), selected.copy(privateVersion = 1), selected.copy(profile = 1))) {
+            val scoped = caches.get(all, changed)
+            assertNull(scoped.groups.peek(scoped.groups, group))
+            assertNull(scoped.recent.peek(scoped, 1))
+        }
+        assertNull(movies.groups.peek(movies.groups, group.copy(byGenre = true)))
+        assertNull(movies.groups.peek(movies.groups, group.copy(metadataVersion = 2)))
+    }
+
+    @Test fun moviePreviewsKeepOnlyThreeSelectionsAndOnlyTheCurrentPlaylist() {
+        val all = listOf(m("one", "One", 2024))
+        val caches = MovieShelfCache.Selections()
+        val first = MovieShelfCache.Selection(emptySet(), false, 0, 0)
+        val oldest = caches.get(all, first)
+        for (source in 0..2) caches.get(all, first.copy(sources = setOf(source)))
+        val rebuilt = caches.get(all, first)
+        assertNotSame(oldest, rebuilt)
+        assertNotSame(rebuilt, caches.get(ArrayList(all), first))
+        val afterReplacement = caches.get(all, first)
+        assertNotSame(rebuilt, afterReplacement)
+        caches.clear()
+        assertNotSame(afterReplacement, caches.get(all, first))
+    }
 
     @Test fun sameMovieDifferentQualities_bestFirst() {
         val movies = listOf(m("1", "Dune", 2021), m("2", "NF - Dune 4K", 2021, "4K"), m("3", "Dune FHD", 2021, "FHD"))
@@ -90,6 +133,50 @@ class VodBundleLogicTest {
         assertEquals(listOf(palaceEn, palacePl), index.alternatives(palaceEn))
         assertEquals(index.alternatives(palaceEn), MovieSourcesLogic.scan(palaceEn, films, cachedId))
         assertEquals(listOf(dogEn, dogPl), index.alternatives(dogEn))
+    }
+
+    @Test fun shelfMatchesFullCatalogueEvenWhenTheBestSourceAndARemakeAreBeyondTheLimit() {
+        val film = m("en", "First Film", 2020, "HD").copy(tmdb = 100)
+        val undated = m("undated", "Dune", null)
+        val items = listOf(film, undated, m("series", "Series", null).copy(kind = Kind.SERIES),
+            m("dated", "Dune", 1984), m("remake", "Dune", 2021),
+            m("new", "Film pierwszy", 2020, "4K", added = 250).copy(src = 1))
+        val cached: (Item) -> Int = { if (it.id == "new") 100 else 0 }
+        for (preferFirst in listOf(false, true)) {
+            val all = VodBundleLogic.bundle(items, preferFirst, cached)
+            for (limit in 0..items.size + 1) {
+                val shelf = VodBundleLogic.bundle(items, preferFirst, cached, limit)
+                assertEquals(all.list.take(limit), shelf.list)
+                assertEquals(shelf.list.map(all::addedAt), shelf.list.map(shelf::addedAt))
+            }
+        }
+    }
+
+    @Test fun cachedCatalogueReflectsProviderTagEditsOnTheSamePlaylist() {
+        val original = LangTagLogic.providerTags
+        val movies = listOf(m("plain", "Title", 2025), m("tagged", "ZXQQ - Title", 2025, "4K"))
+        try {
+            ProviderTags.apply("")
+            assertEquals(movies, VodBundle.of(movies).list)
+            ProviderTags.apply("ZXQQ")
+            assertEquals(listOf(movies.last()), VodBundle.of(movies).list)
+            ProviderTags.apply("")
+            assertEquals(movies, VodBundle.of(movies).list)
+        } finally {
+            LangTagLogic.providerTags = original
+        }
+    }
+
+    @Test fun warmCatalogueReadSkipsThePassUntilNewMetadataIsAdopted() {
+        val movies = (0..500).map { m(it.toString(), "Movie $it", 2026) }
+        var checkpoints = 0
+        val first = VodBundle.of(movies, 10) { checkpoints++ }
+        assertTrue(checkpoints > 0)
+        checkpoints = 0
+        assertSame(first, VodBundle.of(movies, 10) { checkpoints++ })
+        assertEquals(0, checkpoints)
+        assertEquals(first.list, VodBundle.of(movies, 11) { checkpoints++ }.list)
+        assertTrue(checkpoints > 0)
     }
 
     @Test(expected = java.util.concurrent.CancellationException::class)

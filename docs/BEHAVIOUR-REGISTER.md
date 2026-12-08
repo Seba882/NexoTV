@@ -374,3 +374,27 @@ Format used by `behaviour-check.sh`: one line `- Marker: \`text\` in \`path\`` p
 - Marker: `if (standalone || prefetchLimit == 0)` in `app/src/main/java/com/ipvio/stream/PlayerGuide.kt`
 - Test steps: start the app in Live TV with a large mixed playlist. Open Movies and its categories. While playing live, open the guide and scroll to a channel outside the initial view. Check that its schedule still appears.
 - Status: an Android TV emulator opened the guide from a cold start, showed eight movie categories with 12,000 titles and returned to the guide. A unit test covers the guide prefetch limit. The in-player guide and playback performance on Fire TV remain to be tested.
+
+### B-046 Current programme in the channel list (T-103)
+
+- Expected: settled, visible rows show the current title and start time when the guide supplies them. The selected row and its detail panel show the same programme. If only a future programme is available the row labels it as upcoming. A channel with no schedule gets a guide status.
+- Marker: `val guide = if (showFocused) focusedGuide else rememberChannelGuide(it, rowVariants)` in `app/src/main/java/com/ipvio/stream/PlayerLive.kt`
+- Marker: `val rows = fillCurrentProgramme(short, sec)` in `app/src/main/java/com/ipvio/stream/Epg.kt`
+- Test steps: use a provider whose short guide omits the current programme and whose full schedule includes it. During playback press Left, choose the Polsat Box lineup and highlight Polsat Cafe. Compare its row with the detail panel. Check a neighbouring channel without focusing it and a channel with no published schedule.
+- Status: verified on Android TV with synthetic Polsat Cafe, TVN 7 and Polsat Play schedules and one station without listings. Unit tests also cover a future-only feed and a current programme on a second stream.
+
+### B-047 First movie cards and return to Movies (T-103)
+
+- Expected: the first provider shelf can display movie cards while rankings and totals are being calculated. Returning to the tab reuses available cards for the same playlist and selection. Refreshing a playlist or changing visibility settings updates the cards.
+- Marker: `val firstShelfReady = if (!primed` in `app/src/main/java/com/ipvio/stream/HomeScreen.kt`
+- Marker: `val movieShelves = MovieShelfCache.Selections()` in `app/src/main/java/com/ipvio/stream/HomeScreen.kt`
+- Test steps: start in Live TV with a large movie catalogue. Open Movies, return to Live TV and reopen Movies. In Categories, verify the complete counts. Switch the selected playlist and check that its movies are shown.
+- Status: timed the first visible card and four returns with 12,000 and 50,000 synthetic movies on an Android TV emulator. Unit tests cover separate playlist selections, visibility changes and cache size limits.
+
+### B-048 Navigation while a trailer is playing (T-103)
+
+- Expected: when the selected film changes, its trailer stops and focus can move to the next card immediately. After the normal preview delay, the newly selected film can play. Leaving the app releases the player.
+- Marker: `previewSelected = list.getOrNull(cur)?.id == it0.id` in `app/src/main/java/com/ipvio/stream/BrowseScreen.kt`
+- Marker: `DisposableEffect(host, page) { onDispose { host.stop(page) } }` in `app/src/main/java/com/ipvio/stream/TrailerPreview.kt`
+- Test steps: enable automatic previews, open a category in Cinema view, let a trailer play and press Right. Repeat on the next film, then press Home during the third trailer. Check the highlighted card, picture and audio after each move.
+- Status: tested three successive local video previews on an Android TV emulator. Focus moved in 21 ms and 23 ms on the two Right presses. Home cleared the final player. Physical Fire TV and external video services were not measured.

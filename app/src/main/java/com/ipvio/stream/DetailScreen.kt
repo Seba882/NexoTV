@@ -88,7 +88,7 @@ fun DetailScreen(
     item: Item, all: List<Item>, onPlay: (String, String, Long) -> Unit,
     onPerson: (PersonRef) -> Unit, onOpenItem: (Item) -> Unit, onBack: () -> Unit,
     embedded: Boolean = false, autoFocus: Boolean = true, onTopUp: (() -> Unit)? = null,
-    showActions: Boolean = true
+    showActions: Boolean = true, previewSelected: Boolean = true
 ) {
     val ctx = LocalContext.current
     var tryNo by remember(item.id) { mutableIntStateOf(0) }
@@ -127,7 +127,7 @@ fun DetailScreen(
     }
     DetailScreenFull(
         if (need) full ?: item else item, all, onPlay, onPerson, onOpenItem, onBack,
-        embedded, autoFocus, onTopUp, showActions
+        embedded, autoFocus, onTopUp, showActions, previewSelected
     )
 }
 
@@ -139,7 +139,7 @@ private fun DetailScreenFull(
     // Cinema view: embedded below the title row (no own back button, no automatic focus, Up at the header passes on)
     embedded: Boolean = false, autoFocus: Boolean = true, onTopUp: (() -> Unit)? = null,
     // false = info only (cinema preview): no buttons, no season bar
-    showActions: Boolean = true
+    showActions: Boolean = true, previewSelected: Boolean = true
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -471,7 +471,7 @@ private fun DetailScreenFull(
             Modifier.fillMaxSize().graphicsLayer { alpha = if (TrailerHole.rect != null) 0f else 1f },
         )
         val previewDelay = TrailerLogic.previewDelayMs(embedded, artworkReady)
-        val trailerOk = previewDelay != null && (if (embedded) General.trailerBrowse else showActions) &&
+        val trailerOk = previewSelected && previewDelay != null && (if (embedded) General.trailerBrowse else showActions) &&
             item.kind != Kind.LIVE && !DemoMode.active && General.trailerPreview
         // The poster holds focus in the category grid. The detail page still follows header focus or touch scrolling.
         val previewActive = trailerOk && !trailerPaused && !trailerInApp && (if (embedded) true else if (touchInput) headerTop else heroFocused)

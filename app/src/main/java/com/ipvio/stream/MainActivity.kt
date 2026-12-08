@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.Density
 import coil.Coil
 
 class MainActivity : ComponentActivity() {
+    internal val trailerPreviews = TrailerPreviewHost()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Load settings early so colors and size are right in the very first frame.
@@ -104,6 +106,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         Reminders.foreground = false
+        trailerPreviews.release()
         // W-010b: upload pending changes when leaving the app
         LiveSync.onBackground()
         super.onStop()
@@ -128,6 +131,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        trailerPreviews.release()
         ScreenAwake.detach(this)
         super.onDestroy()
     }
@@ -136,12 +140,16 @@ class MainActivity : ComponentActivity() {
         super.onTrimMemory(level)
         @Suppress("DEPRECATION")
         val low = TRIM_MEMORY_RUNNING_LOW
-        if (level >= low) Mem.trim(this)
+        if (level >= low) {
+            trailerPreviews.releaseIfIdle()
+            Mem.trim(this)
+        }
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onLowMemory() {
         super.onLowMemory()
+        trailerPreviews.releaseIfIdle()
         Mem.trim(this)
     }
 }

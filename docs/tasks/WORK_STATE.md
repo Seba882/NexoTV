@@ -7,6 +7,8 @@ The former log is kept unchanged in `docs/tasks/WORK_STATE-history.md`. Do not a
 
 ## Current task
 
+2026-12-08. [Channel guide and movie navigation](T-103-channel-guide-and-movie-navigation.md) covers current programmes in live channel rows, movie tab entry with 12,000 and 50,000 titles, and switching away from a playing trailer. All three paths were exercised on Android TV. A physical Fire TV timing check is pending.
+
 2026-12-07. [Live TV and catalogue startup](T-102-live-and-movie-startup.md) makes the guide independent of movie catalogue preparation, shows provider categories while ranking rows are being computed and reduces optional guide prefetch on the Weak device profile. The debug APK built, 878 JVM tests passed and the Android TV emulator opened the guide and movie categories with 12,000 fixture movies. Fire TV testing is pending.
 
 2026-12-04. [Saved XMLTV programme preview](T-101-saved-xmltv-preview.md) shows saved current and upcoming programmes after a restart while the full programme guide refreshes. The debug APK built and all 877 unit tests passed. Verified cold start, delayed refresh, a failed refresh and source isolation on an Android TV emulator. Fire TV hardware testing is pending.

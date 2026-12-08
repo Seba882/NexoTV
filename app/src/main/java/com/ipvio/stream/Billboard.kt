@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -116,8 +117,9 @@ fun BillboardBackdrop(item: Item?, modifier: Modifier = Modifier, dim: Float = 0
         }
         // Home screen option: the selected title's trailer after 2 s behind the picture (not for live channels)
         if (trailerOn && item != null && item.kind != Kind.LIVE && !DemoMode.active) {
+            val selected by remember(item.id) { derivedStateOf { Billboard.cardFocus && Billboard.focused?.id == item.id } }
             val m = rememberFullMeta(item, rememberMeta(item))
-            TrailerPreview(item, m?.year?.toIntOrNull() ?: item.year, m?.trailerKey, active = true, trailerLang = m?.trailerLang, blendIntoBackground = true,
+            TrailerPreview(item, m?.year?.toIntOrNull() ?: item.year, m?.trailerKey, active = selected, trailerLang = m?.trailerLang, blendIntoBackground = true,
                 modifier = Modifier.align(Alignment.TopEnd).fillMaxWidth(0.72f).aspectRatio(16f / 9f))
         }
         // Gradients: strong on the left (text), at the bottom into the background (rows), subtle at the top

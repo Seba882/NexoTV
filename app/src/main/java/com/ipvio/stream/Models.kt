@@ -148,7 +148,14 @@ data class Item(
     val mk: String get() = mkCache ?: (kind.name + "|" + title.lowercase() + "|" + (year ?: 0)).also { mkCache = it }
 
     private var movieKeyCache: String? = null
-    internal val movieTitleKey: String get() = movieKeyCache ?: VodBundleLogic.baseName(title).also { movieKeyCache = it }
+    @Volatile private var movieKeyTags: Set<String>? = null
+    internal val movieTitleKey: String get() {
+        val tags = LangTagLogic.providerTags
+        if (movieKeyTags === tags) movieKeyCache?.let { return it }
+        return synchronized(this) {
+            VodBundleLogic.baseName(title).also { movieKeyCache = it; movieKeyTags = tags }
+        }
+    }
 }
 
 /**

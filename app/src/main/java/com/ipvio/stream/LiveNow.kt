@@ -41,12 +41,37 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /*
  * Round 17b – Live TV in "Cinematic" style (design image 3): background in the color of the highlighted channel with a large,
  * faint logo; on the right, large, what is on now (LIVE, title, description, timeline) and what comes next.
  */
+
+/** Only settled, visible rows query the provider. Re-evaluate at airtime boundaries while the list stays open. */
+@Composable
+internal fun rememberChannelGuide(item: Item, variants: List<Item>): ChannelNowNext? = key(item, variants, Xmltv.revision) {
+    val initial = remember { Epg.initialVisibleGuide(item, System.currentTimeMillis() / 1000) }
+    val guide by produceState(initial) {
+        if (initial?.current == null) delay(150)
+        while (true) {
+            while (LiveHold.active()) delay(120)
+            val loaded = Epg.visibleGuide(item, variants)
+            value = loaded
+            val boundary = loaded.current?.end ?: loaded.next.firstOrNull()?.start
+            val untilChange = boundary?.let { (it * 1000 - System.currentTimeMillis()).coerceAtLeast(250) }
+            delay(if (loaded.current != null && untilChange != null) untilChange else minOf(untilChange ?: 120_000L, 120_000L))
+        }
+    }
+    guide
+}
+
+internal fun channelGuideSubtitle(guide: ChannelNowNext?): String {
+    guide?.current?.let { return "${hhmm(it.start)}  ${it.title}" }
+    guide?.next?.firstOrNull()?.let { return "${Lang.tr("Danach")} ${hhmm(it.start)}  ${it.title}" }
+    return Lang.tr(if (guide == null) "lädt …" else "Kein Programm für diesen Sender")
+}
 
 /** Background of the live page: color and logo of the highlighted channel, softly cross-faded. */
 @Composable
@@ -97,17 +122,12 @@ private fun BackdropTint(c: Item, modifier: Modifier) {
 
 /** What is on the highlighted channel: large, with timeline and the next shows. */
 @Composable
-fun LiveNowPanel(ch: Item?, modifier: Modifier = Modifier, compact: Boolean = false) {
+fun LiveNowPanel(ch: Item?, modifier: Modifier = Modifier, compact: Boolean = false, variants: Map<String, List<Item>> = emptyMap()) {
     if (ch == null) return
     Crossfade(ch, animationSpec = tween(if (Look.motion == 0) 0 else 400), label = "liveNow", modifier = modifier) { c ->
-        // null = still loading (cached data is shown right away); parsing off the main thread
-        fun cached() = Epg.peek(c) ?: Xmltv.startupFor(c)
-        val loaded by produceState(cached(), c.id, Xmltv.revision) {
-            value = cached() ?: Epg.now(c)
-        }
-        val epg = loaded ?: emptyList()
-        val nowE = Epg.current(epg)
-        val next = if (nowE != null) epg.filter { it.start >= nowE.end }.take(2) else epg.take(2)
+        val guide = rememberChannelGuide(c, variants[c.id].orEmpty())
+        val nowE = guide?.current
+        val next = guide?.next.orEmpty()
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(dpx(if (compact) 8 else 18))) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dpx(14))) {
                 LiveBadge()
@@ -146,7 +166,7 @@ fun LiveNowPanel(ch: Item?, modifier: Modifier = Modifier, compact: Boolean = fa
                     }
                 }
             }
-            if (loaded != null && nowE == null && epg.isEmpty()) Text("Für diesen Sender gibt es kein Programm.", color = Muted, fontSize = spx(18))
+            if (guide != null && nowE == null && next.isEmpty()) Text("Für diesen Sender gibt es kein Programm.", color = Muted, fontSize = spx(18))
         }
     }
 }

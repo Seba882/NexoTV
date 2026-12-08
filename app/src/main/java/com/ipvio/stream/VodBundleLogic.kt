@@ -80,15 +80,21 @@ object VodBundleLogic {
         private fun titleAndYear(movie: Item): String = "${movie.movieTitleKey}|${movie.year}"
     }
 
-    fun bundle(items: List<Item>, preferFirst: Boolean = false, cachedId: (Item) -> Int = { 0 }, checkpoint: () -> Unit = {}): Result {
+    fun bundle(items: List<Item>, preferFirst: Boolean = false, cachedId: (Item) -> Int = { 0 }, limit: Int = Int.MAX_VALUE, checkpoint: () -> Unit = {}): Result {
+        if (limit <= 0) return Result(emptyList(), emptyMap())
         val identity = Identity(items, cachedId, checkpoint)
         val positions = HashMap<Any, Int>()
-        val out = ArrayList<Item>(items.size)
+        val out = ArrayList<Item>(minOf(limit, items.size))
         val latestByPosition = HashMap<Int, Long>()
         for ((index, i) in items.withIndex()) {
             if (index and 255 == 0) checkpoint()
-            if (i.kind != Kind.MOVIE) { out.add(i); continue }
-            val position = positions.putIfAbsent(identity.key(i), out.size)
+            if (i.kind != Kind.MOVIE) {
+                if (out.size < limit) out.add(i)
+                continue
+            }
+            // A shelf keeps only its displayed cards. Later entries can still upgrade any of those cards.
+            val key = identity.key(i)
+            val position = if (out.size < limit) positions.putIfAbsent(key, out.size) else positions[key] ?: continue
             if (position == null) out.add(i)
             else {
                 val current = out[position]

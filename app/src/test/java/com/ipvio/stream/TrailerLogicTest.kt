@@ -121,6 +121,24 @@ class TrailerLogicTest {
     }
 
     @Test
+    fun reusedPreviewIgnoresLateEventsAcrossTitlesAndPlaybackAttempts() {
+        val media = "https://fwcdn.pl/video/2/43202/transcoded_43202_360p_mp4.mp4"
+        val ways = TrailerLogic.playbackAttempts(media, "dQw4w9WgXcQ", preview = true)
+        val oldPage = TrailerLogic.PreviewPage(1)
+        val newPage = TrailerLogic.PreviewPage(11)
+        val consoleLog = Regex("console\\.log\\('([^']+)'")
+        fun events(html: String) = consoleLog.findAll(html).map { it.groupValues[1] }.toList()
+
+        for (way in ways) {
+            val originalEvents = events(way.html)
+            assertTrue(originalEvents.isNotEmpty())
+            assertEquals(originalEvents, events(newPage.html(way)).map(newPage::message))
+            assertTrue(events(oldPage.html(way)).all { newPage.message(it) == null })
+            assertTrue(originalEvents.all { newPage.message(it) == null })
+        }
+    }
+
+    @Test
     fun categoryPreview_timerWaitsForLoadedArtwork() {
         assertNull(TrailerLogic.previewDelayMs(embedded = true, artworkReady = false))
         assertEquals(6_000L, TrailerLogic.previewDelayMs(embedded = true, artworkReady = true))

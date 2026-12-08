@@ -17,6 +17,15 @@ object TrailerLogic {
     /** One way to load the trailer page: the base address the WebView reports as the page origin, and the page. */
     data class Attempt(val baseUrl: String, val html: String, val filmweb: Boolean = false)
 
+    /** Identify messages from the current document when several trailers use the same WebView. */
+    internal class PreviewPage(id: Long) {
+        private val prefix = "NEXO_PREVIEW_$id "
+
+        fun html(way: Attempt): String = way.html.replace("console.log('IPVIO_", "console.log('${prefix}IPVIO_")
+
+        fun message(line: String?): String? = line?.takeIf { it.startsWith(prefix) }?.substring(prefix.length)
+    }
+
     /** Address the Trailer button opens: the video for a valid TMDB id, otherwise a YouTube search for the title. */
     fun externalUrl(key: String?, title: String): String =
         if (validKey(key)) "https://www.youtube.com/watch?v=$key"
