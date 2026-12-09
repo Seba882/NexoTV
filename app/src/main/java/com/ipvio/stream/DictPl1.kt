@@ -60,6 +60,7 @@ In deiner Playlist¦W Twojej playliście
 {#0} weitere Titel dieser Person sind nicht in deiner Playlist.¦Kolejne tytuły tej osoby spoza Twojej playlisty: {#0}
 Lade …¦Wczytywanie …
 Zuletzt geschaut¦Ostatnio oglądane
+Startliste für Live-TV¦Domyślna lista TV na żywo
 Meine Liste¦Moja lista
 In Meiner Liste¦Na mojej liście
 Filter¦Filtry

@@ -14,6 +14,8 @@ internal fun bundledMovieCards(
     items: List<Item>, preferFirst: Boolean = false,
     cache: LastResults<List<Item>>? = null, limit: Int = Int.MAX_VALUE,
     group: MovieShelfCache.Group? = null,
+    visibleProviderGroups: LastResults<List<Item>>? = null,
+    prepareSmall: Boolean = false,
 ): List<Item> {
     if (!General.bundleVod || items.size <= 1) return items
     val hasMovies = remember(CatalogueInput(items), limit) {
@@ -22,6 +24,9 @@ internal fun bundledMovieCards(
     if (!hasMovies) return items
     val rows = cache ?: remember { LastResults<List<Item>>() }
     val options = CardOptions(preferFirst, limit, General.ownTags, MetaRepo.matchRevision)
+    if (prepareSmall && items.size <= 80) {
+        return remember(items, options) { VodBundle.bundle(items, preferFirst, limit).list }
+    }
     // History and trending rebuild short lists of the same catalogue items when a tab reopens.
     // Large category lists are compared only by reference, so a warm read never walks the category.
     val short = cache != null && items.size <= HOME_ROW_CARD_LIMIT
@@ -33,9 +38,13 @@ internal fun bundledMovieCards(
         short -> options to items
         else -> options
     }
+    val visibleKey = group?.name to options.copy(matchRevision = 0)
     return cachedMovieWork(rows, input, key) { checkpoint ->
-        VodBundle.bundle(items, preferFirst, limit, checkpoint).list
-    }.orEmpty()
+        val cards = VodBundle.bundle(items, preferFirst, limit, checkpoint).list
+        checkpoint()
+        visibleProviderGroups?.replace(rows, visibleKey, cards)
+        cards
+    } ?: visibleProviderGroups?.peek(rows, visibleKey).orEmpty()
 }
 
 private data class CardOptions(val preferFirst: Boolean, val limit: Int, val ownTags: String, val matchRevision: Int)

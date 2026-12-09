@@ -265,7 +265,7 @@ private fun AppContent() {
     var playing by remember { mutableStateOf<PlayReq?>(null) }
     var tab by remember { mutableStateOf(SettingsLogic.resolveStartTab(General.startTab, AppSettings.menuOrder.toList(), AppSettings.menuHidden.toList())) }
     var liveLists by remember { mutableStateOf(false) }
-    var guidePosition by remember { mutableStateOf(GuidePosition()) }
+    var guidePosition by remember(Profiles.active) { mutableStateOf(GuidePosition(GuidePrefs.startCategory(ctx))) }
     // W-002: the start page is the movie or series area: open its categories as well
     LaunchedEffect(Unit) { if (General.vodCats && (tab == 1 || tab == 2)) AppNav.pendingVodCats = tab }
     val gridState = remember(browse) { LazyGridState() }
@@ -425,6 +425,9 @@ private fun AppContent() {
         }
     }
     fun goTab(id: Int) {
+        if ((id == SectionSourceLogic.SECTION_LIVE || id == MenuLogic.EPG) && tab != SectionSourceLogic.SECTION_LIVE) {
+            guidePosition = GuidePosition(GuidePrefs.startCategory(ctx))
+        }
         liveLists = false
         tab = if (id == MenuLogic.EPG) SectionSourceLogic.SECTION_LIVE else id
         CatMemory.reset()
@@ -598,9 +601,9 @@ private fun AppContent() {
                         // Exception: a stream started in the Sports Hub returns to the hub (maintainer, 23 Nov 2026); the hub restores
                         // its open pages and tab itself (HubMemory)
                         if ((p.live || p.archive != null) && tab != MenuLogic.SPORT) {
-                            val lastChannel = History.ids.firstOrNull { id -> liveAll.any { it.id == id } }
+                            val lastChannel = recentLiveChannels(History.ids.toList(), liveAll, emptySet()).firstOrNull()?.id
                             LastFocus.pending = lastChannel.takeIf { liveLists }
-                            if (guidePosition.channelId == null) guidePosition = GuidePosition(channelId = lastChannel ?: p.itemId)
+                            if (guidePosition.channelId == null) guidePosition = guidePosition.copy(channelId = lastChannel ?: p.itemId)
                             tab = SectionSourceLogic.SECTION_LIVE
                         }
                         playing = null

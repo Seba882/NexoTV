@@ -60,6 +60,7 @@ In deiner Playlist¦In je playlist
 {#0} weitere Titel dieser Person sind nicht in deiner Playlist.¦{#0} andere titels van deze persoon staan niet in je playlist.
 Lade …¦Laden …
 Zuletzt geschaut¦Laatst bekeken
+Startliste für Live-TV¦Standaardlijst voor live-tv
 Meine Liste¦Mijn lijst
 In Meiner Liste¦In Mijn lijst
 Filter¦Filter

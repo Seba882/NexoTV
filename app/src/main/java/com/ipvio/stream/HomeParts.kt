@@ -745,13 +745,9 @@ fun RowPosterCard(item: Item, baseW: Dp, modifier: Modifier, overlay: Int = 0, a
             .border(1.dp, if (f) Color(0x40FFFFFF) else CardLine, shape)
     ) {
         // Poster at the bottom, the scene image fades in above it with the progress (no crossfade switch)
-        val img: String? = when {
-            m?.poster != null -> cardPoster(m.poster)
-            st.done -> item.logo
-            else -> null
-        }
-        // Placeholder lies under the image: if the image is missing or does not load, it stays visible
-        if (img == null && st.done) ArtPlaceholder(item, Modifier.fillMaxSize())
+        val img = m?.poster?.let(::cardPoster) ?: item.logo
+        // Keep the poster slot usable while its metadata is being looked up.
+        if (img == null) ArtPlaceholder(item, Modifier.fillMaxSize())
         if (img != null) AsyncImage(img, item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         if (wide && p > 0.01f && m?.backdrop != null) {
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = p }) {

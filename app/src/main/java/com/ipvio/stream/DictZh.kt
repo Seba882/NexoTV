@@ -61,6 +61,7 @@ In deiner Playlist¦已在播放列表中
 {#0} weitere Titel dieser Person sind nicht in deiner Playlist.¦此人的另外 {#0} 部作品不在你的播放列表中。
 Lade …¦加载中 …
 Zuletzt geschaut¦最近观看
+Startliste für Live-TV¦直播电视默认列表
 Meine Liste¦我的列表
 In Meiner Liste¦已在我的列表
 Filter¦筛选

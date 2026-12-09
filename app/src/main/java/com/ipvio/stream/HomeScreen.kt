@@ -124,6 +124,7 @@ private class HomeData(
     /** Movies/series for the home rows: without adult titles when Parental control > "never on the home pages" is on. */
     val rowMovies: List<Item> = movies, val rowSeries: List<Item> = series,
     val rowMovieP: Map<String, List<Item>> = movieP, val rowSeriesP: Map<String, List<Item>> = seriesP,
+    val topMovieCards: List<Item> = topM,
 ) {
     // These results live with the filtered catalogue, including while another tab is open.
     val cards = LastResults<List<Item>>(max = 24)
@@ -131,22 +132,25 @@ private class HomeData(
 
 private val LocalHomeCards = staticCompositionLocalOf<LastResults<List<Item>>> { error("Home cards outside HomeScreen") }
 
-private fun buildHome(base: HomeData, ipvioWanted: Boolean, trend: Set<String>, metadataVersion: Int, checkpoint: () -> Unit): HomeData {
+private fun buildHome(base: HomeData, key: HomeCache.MetadataKey, checkpoint: () -> Unit): HomeData {
     val rm = base.rowMovies
     val rs = base.rowSeries
-    val ipvio = ipvioWanted && MetaRepo.enabled() && Classifier.supported(rm.size + rs.size)
-    val trendItems = if (trend.isEmpty()) emptyList() else (rm.asSequence() + rs.asSequence()).filterIndexed { index, item ->
+    val ipvio = key.useGenres && MetaRepo.enabled() && Classifier.supported(rm.size + rs.size)
+    val trends = if (key.trend.isEmpty()) emptyList() else (rm.asSequence() + rs.asSequence()).filterIndexed { index, item ->
         if (index and 255 == 0) checkpoint()
-        Trending.norm(item.title) in trend
+        Trending.norm(item.title) in key.trend
     }.toList()
+    val trendItems = if (key.bundle && trends.any { it.kind == Kind.MOVIE }) VodBundle.bundle(trends, checkpoint = checkpoint).list else trends
     checkpoint()
     val topM = topRated(rm, checkpoint)
+    val topMovieCards = if (key.bundle) VodBundle.bundle(topM, limit = HOME_ROW_CARD_LIMIT, checkpoint = checkpoint).list
+    else topM.take(HOME_ROW_CARD_LIMIT)
     checkpoint()
     val topS = topRated(rs, checkpoint)
     checkpoint()
     return HomeData(base.live, base.movies, base.series, base.liveP, base.movieP, base.seriesP,
         if (ipvio) ipvioGroups(rm, checkpoint) else base.rowMovieP, if (ipvio) ipvioGroups(rs, checkpoint) else base.rowSeriesP,
-        topM, topS, base.byId, trendItems, metadataVersion.takeIf { ipvio }, rm, rs, base.rowMovieP, base.rowSeriesP)
+        topM, topS, base.byId, trendItems, key.version.takeIf { ipvio }, rm, rs, base.rowMovieP, base.rowSeriesP, topMovieCards)
 }
 
 private fun buildHomeBase(all: List<Item>, order: Map<String, Int>, noAdult: Boolean, checkpoint: () -> Unit): HomeData {
@@ -204,7 +208,14 @@ internal fun clearMovieAreaCache() {
 /** Last result: when returning to the home screen (e.g. from the detail page) nothing has to be recomputed. */
 private object HomeCache {
     data class BaseKey(val order: Map<String, Int>, val noAdult: Boolean, val privateVersion: Int)
+    data class MetadataKey(
+        val useGenres: Boolean, val version: Int, val trend: Set<String>, val bundle: Boolean, val tags: String,
+        val match: Int, val savedMetadataReady: Boolean,
+    ) {
+        fun sameDisplay(other: MetadataKey) = useGenres == other.useGenres && bundle == other.bundle && tags == other.tags
+    }
 
+    // Home, Movies and Series with the same source selection share this single full catalogue.
     val base = LastResults<HomeData>()
     val enriched = LastResults<HomeData>()
     val movieShelves = MovieShelfCache.Selections()
@@ -265,6 +276,10 @@ fun HomeScreen(
     // Adopt genre progress at most every 45 s: every adoption recomputes rows and top lists
     var ver by remember { mutableIntStateOf(HomeVer.value.takeIf { it >= 0 } ?: Classifier.version) }
     LaunchedEffect(Unit) { while (true) { delay(45_000); if (ver != Classifier.version) { ver = Classifier.version; HomeVer.value = ver } } }
+    val readStoredMetadata = showCatalogueRows && allRaw.isNotEmpty() && MetaRepo.enabled()
+    LaunchedEffect(readStoredMetadata) {
+        if (readStoredMetadata && !MetaRepo.indexLoaded) MetaRepo.loadIndex(ctx)
+    }
     var trend by remember { mutableStateOf(HomeVer.trend) }
     LaunchedEffect(showCatalogueRows, allRaw.isNotEmpty()) {
         if (showCatalogueRows && allRaw.isNotEmpty()) { trend = Trending.titles(); HomeVer.trend = trend }
@@ -281,31 +296,34 @@ fun HomeScreen(
         HomeCache.movieShelves.get(allRaw, MovieShelfCache.Selection(areaK, noAdult, privateVersion, Profiles.active))
     } else null
     val metadataVersion = ver
-    val metadataKey = Triple(wantIpvio, metadataVersion, trend)
-    val stored = base?.let { HomeCache.enriched.peek(it, metadataKey) }
+    val metadataKey = HomeCache.MetadataKey(wantIpvio, metadataVersion, trend, General.bundleVod, General.ownTags,
+        MetaRepo.matchRevision, MetaRepo.indexLoaded)
+    val previous = base?.let { HomeCache.enriched.peekMatching(it) { key ->
+        (key as? HomeCache.MetadataKey)?.sameDisplay(metadataKey) == true
+    } }
     CatOrder.init(ctx)
     val catVer = CatOrder.version
     val ignVer = IgnoredGroups.version
     // Cold Movies entry: publish the first visible provider shelf before the full-library ranks and counts
     // occupy the single catalogue worker. Once primed, normal metadata refreshes preserve the current rows.
-    var primed by remember(tab, base) { mutableStateOf(stored != null) }
+    var primed by remember(tab, base) { mutableStateOf(previous != null) }
     val firstShelfReady = if (!primed && tab == 1 && base != null && movieShelves != null) {
         val first = remember(base, catVer, ignVer) {
             orderedGroups(base.rowMovieP, false, CatOrder.MOVIE, Kind.MOVIE).entries.firstOrNull()
         }
         val ready = first == null || bundledMovieCards(first.value, preferFirst = first.key == CAT_RECENT || first.key == CAT_WATCH, cache = movieShelves.groups,
-            limit = HOME_ROW_CARD_LIMIT, group = MovieShelfCache.Group(first.key, false, metadataVersion)).isNotEmpty()
+            limit = HOME_ROW_CARD_LIMIT, group = MovieShelfCache.Group(first.key, false, metadataVersion),
+            visibleProviderGroups = movieShelves.visibleProviderGroups).isNotEmpty()
         if (ready) SideEffect { primed = true }
         ready
     } else true
-    val enriched = if (base == null || !showCatalogueRows || !firstShelfReady) null else {
+    val enriched = if (base == null || !showCatalogueRows || !firstShelfReady) null
+    else if (readStoredMetadata && !MetaRepo.indexLoaded) previous
+    else {
         // Keep the last rows on screen during background genre/trend updates of this same catalogue.
-        val result by produceState<Pair<HomeData, HomeData>?>(null, base, metadataKey) {
-            value = base to (stored ?: withContext(VodBundle.worker) {
-                HomeCache.enriched.get(base, metadataKey) { buildHome(base, wantIpvio, trend, metadataVersion) { ensureActive() } }
-            })
-        }
-        stored ?: result?.takeIf { it.first === base }?.second
+        cachedMovieWork(HomeCache.enriched, base, metadataKey) { checkpoint ->
+            buildHome(base, metadataKey, checkpoint)
+        } ?: previous
     }
     val computing = !tv && base == null && all.isNotEmpty()
     val catalogue = enriched ?: base ?: EMPTY_HOME
@@ -346,13 +364,17 @@ fun HomeScreen(
     val showMovieRows = tab == 0 || tab == 1
     val movieSummary = if (!showMovieRows || movies.isEmpty() || movieShelves == null || !firstShelfReady) null else {
         val options = Triple(bundleMovies, General.ownTags, metadataVersion to MetaRepo.matchRevision)
+        val displayOptions = bundleMovies to General.ownTags
         cachedMovieWork(movieShelves.recent, movieShelves, options) { checkpoint ->
-            if (bundleMovies) {
+            val summary = if (bundleMovies) {
                 val allFilms = VodBundle.of(movies, metadataVersion, checkpoint)
                 val recent = if (movies === recentMovies) allFilms else VodBundle.of(recentMovies, metadataVersion, checkpoint)
                 allFilms.list.size to RecentSortLogic.newestN(recent.list, 40, recent::addedAt)
             } else movies.size to RecentSortLogic.newestN(recentMovies, 40) { it.added }
-        }
+            checkpoint()
+            movieShelves.visibleRecent.replace(movieShelves, displayOptions, summary)
+            summary
+        } ?: movieShelves.visibleRecent.peek(movieShelves, displayOptions)
     }
     val (movieTotal, newMovies) = movieSummary ?: (0 to emptyList())
     val newSeries = if ((tab == 0 || tab == 2) && rowSeries.isNotEmpty()) {
@@ -362,7 +384,8 @@ fun HomeScreen(
         recent?.takeIf { it.first === rowSeries }?.second.orEmpty()
     } else emptyList()
     val histTop = remember(histHome) { histHome.take(30) }
-    val trendItems = bundledMovieCards(catalogue.trendItems, cache = catalogue.cards)
+    // Ranking work publishes the grouped trending titles together with its other results.
+    val trendItems = catalogue.trendItems
     val trendTop = remember(trendItems) { trendItems.take(10) }
     val wlVod = remember(watchHome) { watchHome.filter { it.kind != Kind.LIVE } }
     // Live TV opens faster: genres and quality bundling of all channels are prepared in the background (both keep their result)
@@ -802,7 +825,8 @@ fun HomeScreen(
                         onArchive = onGuideArchive,
                         onPickIn = { channel, list, category ->
                             if (!DemoMode.active) {
-                                ZapContext.list = list; ZapContext.key = category.takeIf { it == PolsatBoxOrder.KEY }
+                                ZapContext.list = list
+                                ZapContext.key = if (category == GuidePosition.FAVORITES) FAV_CAT else category
                                 onOpen(channel)
                             }
                         },
@@ -911,6 +935,7 @@ fun HomeScreen(
                             val pop = if (tt.size >= 5) tt else top
                             if (pop.size >= 3) item(key = "pop$tab") {
                                 ItemsRow(if (isM) "Beliebte Filme" else "Beliebte Serien", pop, cardW, onOpen,
+                                    prepared = if (isM && pop === topM) catalogue.topMovieCards else tt.takeIf { isM },
                                     upReq = HeaderFocus.profile, leftReq = if (ready.isNotEmpty()) HeroFocus.second else null) {
                                     onBrowse(BrowseReq((if (isM) "Beliebte Filme" else "Beliebte Serien"), pop, SORT_PLAYLIST))
                                 }
@@ -921,16 +946,32 @@ fun HomeScreen(
                             val wl = watchK
                             if (wl.isNotEmpty()) item(key = "wl$tab") { ItemsRow("Meine Liste", wl, cardW, onOpen) { onBrowse(BrowseReq("Meine Liste · $noun", wl, SORT_PLAYLIST)) } }
                             val recent = histK
-                            if (recent.isNotEmpty()) item(key = "hr$tab") { ItemsRow("Zuletzt geschaut", recent, cardW, onOpen) { onBrowse(BrowseReq("Zuletzt geschaut · $noun", recent, SORT_PLAYLIST)) } }
+                            if (recent.isNotEmpty()) item(key = "hr$tab") {
+                                ItemsRow("Zuletzt geschaut", recent, cardW, onOpen, prepareSmall = true) {
+                                    onBrowse(BrowseReq("Zuletzt geschaut · $noun", recent, SORT_PLAYLIST))
+                                }
+                            }
                             if (base.isEmpty()) {
                                 item { EmptyHint("Keine $noun in dieser Playlist") }
                                 item { EmptyHint(CONTENT_MODE_HINT.format(if (isM) "Filme" else "Serien", "Nur Live TV")) }
                             }
-                            if (base.isNotEmpty() && (if (isM) newMovies else newSeries).isNotEmpty()) item(key = "new$tab") { ItemsRow("Neu hinzugefügt", if (isM) newMovies else newSeries, cardW, onOpen) { onBrowse(BrowseReq("Neu hinzugefügt · $noun", if (isM) recentMovies else rowSeries, SORT_NEW)) } }
-                            if (top.size >= 8) item(key = "best$tab") { ItemsRow("Top bewertet", top, cardW, onOpen) { onBrowse(BrowseReq("Top bewertet · $noun", top, SORT_RATING)) } }
+                            val newest = if (isM) newMovies else newSeries
+                            if (base.isNotEmpty() && newest.isNotEmpty()) item(key = "new$tab") {
+                                ItemsRow("Neu hinzugefügt", newest, cardW, onOpen, prepared = newest) {
+                                    onBrowse(BrowseReq("Neu hinzugefügt · $noun", if (isM) recentMovies else rowSeries, SORT_NEW))
+                                }
+                            }
+                            if (top.size >= 8) item(key = "best$tab") {
+                                ItemsRow("Top bewertet", top, cardW, onOpen, prepared = catalogue.topMovieCards.takeIf { isM }) {
+                                    onBrowse(BrowseReq("Top bewertet · $noun", top, SORT_RATING))
+                                }
+                            }
                             groups.entries.take(12).forEach { (g, l) -> item(key = "G$tab$g") {
                                 val group = if (isM) MovieShelfCache.Group(g, genreRows, genreVersion ?: metadataVersion) else null
-                                ItemsRow(g, l, cardW, onOpen, cache = movieShelves?.groups, group = group) { onBrowse(BrowseReq(g, l, SORT_NEW)) }
+                                ItemsRow(g, l, cardW, onOpen, cache = movieShelves?.groups, group = group,
+                                    visibleProviderGroups = movieShelves?.visibleProviderGroups?.takeUnless { genreRows }) {
+                                    onBrowse(BrowseReq(g, l, SORT_NEW))
+                                }
                             } }
                             if (groups.size > 12) item { EmptyHint("Weitere Kategorien findest du unter „Kategorien“ oben.") }
 
@@ -1054,7 +1095,9 @@ private fun ItemsRow(
     title: String, list: List<Item>, cardW: Int, onOpen: (Item) -> Unit,
     firstReq: FocusRequester? = null, style: Int = -1,
     upReq: FocusRequester? = null, leftReq: FocusRequester? = null,
-    cache: LastResults<List<Item>>? = null, group: MovieShelfCache.Group? = null, onAll: () -> Unit
+    cache: LastResults<List<Item>>? = null, group: MovieShelfCache.Group? = null,
+    visibleProviderGroups: LastResults<List<Item>>? = null,
+    prepared: List<Item>? = null, prepareSmall: Boolean = false, onAll: () -> Unit
 ) {
     // After "Show all" and back: focus the link of this row again
     val key = NavState.tab.toString() + "|" + title
@@ -1068,10 +1111,14 @@ private fun ItemsRow(
     }
     // Picture type from "View" (default: cover); Top 10 always cover
     val st = if (style >= 0) style else if (General.cardArt == 1) CARD_LAND else CARD_POSTER
-    val cards = bundledMovieCards(list, preferFirst = title == CAT_RECENT || title == CAT_WATCH,
-        cache = cache ?: LocalHomeCards.current, limit = HOME_ROW_CARD_LIMIT, group = group)
-    CardRow(title, cards, st, onOpen, { PillMemory.key = key; onAll() }, RowStates.get("${NavState.tab}|$title"), headerReq, firstCard,
-        upReq = upReq, leftReq = leftReq)
+    val preferFirst = title == CAT_RECENT || title == CAT_WATCH
+    val cards = prepared ?: bundledMovieCards(list, preferFirst,
+        cache = cache ?: LocalHomeCards.current, limit = HOME_ROW_CARD_LIMIT, group = group,
+        visibleProviderGroups = visibleProviderGroups, prepareSmall = prepareSmall)
+    if (cards.isNotEmpty()) {
+        CardRow(title, cards, st, onOpen, { PillMemory.key = key; onAll() }, RowStates.get("${NavState.tab}|$title"), headerReq, firstCard,
+            upReq = upReq, leftReq = leftReq)
+    }
 }
 
 @Composable

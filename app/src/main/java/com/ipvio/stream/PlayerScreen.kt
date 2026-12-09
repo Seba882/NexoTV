@@ -296,7 +296,7 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
     // Started from an own channel list/favorites: show this selection in channel switching, otherwise the channel's category
     var chanCat by remember {
         mutableStateOf(ZapContext.key?.takeIf { k ->
-            (k == FAV_CAT || k == PolsatBoxOrder.KEY || ChannelLists.byKey(k) != null) && zapList.any { it.id == req.itemId }
+            (k == FAV_CAT || k == GuidePosition.RECENT || k == PolsatBoxOrder.KEY || ChannelLists.byKey(k) != null) && zapList.any { it.id == req.itemId }
         }
             ?: liveAll.firstOrNull { it.id == req.itemId }?.group ?: "ALL")
     }
@@ -1794,8 +1794,12 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
             Guide(
                 zapSrc, cur.itemId, guideFocus, onClose = { showGuide = false }, onArchive = { ch, e, _ -> playArchive(ch, e) },
                 all = liveAll.ifEmpty { zapSrc }, onPickIn = { ch, src, category ->
-                    if (category == PolsatBoxOrder.KEY) playCat = category
-                    else if (playCat == PolsatBoxOrder.KEY && category != "current") playCat = ch.group
+                    playCat = when {
+                        category == "current" -> playCat
+                        category == GuidePosition.FAVORITES -> FAV_CAT
+                        category == GuidePosition.RECENT || category == PolsatBoxOrder.KEY || ChannelLists.byKey(category) != null -> category
+                        else -> ch.group
+                    }
                     switchTo(ch, src)
                 }
             ) { switchTo(it, zapSrc) }

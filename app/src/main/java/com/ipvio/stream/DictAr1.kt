@@ -61,6 +61,7 @@ In deiner Playlist¦في قائمة تشغيلك
 {#0} weitere Titel dieser Person sind nicht in deiner Playlist.¦{#0} من عناوين هذا الشخص الأخرى غير موجودة في قائمة تشغيلك.
 Lade …¦جارٍ التحميل…
 Zuletzt geschaut¦شوهد مؤخراً
+Startliste für Live-TV¦القائمة الافتراضية للبث التلفزيوني المباشر
 Meine Liste¦قائمتي
 In Meiner Liste¦في قائمتي
 Filter¦تصفية

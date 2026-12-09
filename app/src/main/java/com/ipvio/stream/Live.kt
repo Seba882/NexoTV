@@ -45,7 +45,12 @@ object ChannelLists {
     }
 
     fun rename(c: Context, id: Int, name: String) = set(c, ChannelListLogic.rename(lists.toList(), id, name))
-    fun delete(c: Context, id: Int) = set(c, ChannelListLogic.delete(lists.toList(), id))
+    fun delete(c: Context, id: Int) {
+        if (GuidePrefs.startCategory(c) == ChannelListLogic.PREFIX + id) {
+            GuidePrefs.setStartCategory(c, GuidePosition.ALL)
+        }
+        set(c, ChannelListLogic.delete(lists.toList(), id))
+    }
     fun add(c: Context, id: Int, ch: String) = set(c, ChannelListLogic.add(lists.toList(), id, ch))
     fun remove(c: Context, id: Int, ch: String) = set(c, ChannelListLogic.remove(lists.toList(), id, ch))
     fun move(c: Context, id: Int, ch: String, delta: Int) = set(c, ChannelListLogic.move(lists.toList(), id, ch, delta))

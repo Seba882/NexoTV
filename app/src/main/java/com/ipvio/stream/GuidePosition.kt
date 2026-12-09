@@ -2,11 +2,20 @@ package com.ipvio.stream
 
 /** The selected group and channel survive a trip through the player. */
 data class GuidePosition(val categoryKey: String = ALL, val channelId: String? = null) {
-    companion object { const val ALL = "all" }
+    companion object {
+        const val ALL = "all"
+        const val RECENT = "#RECENT_LIVE"
+        const val FAVORITES = "favorites"
+    }
 }
 
 internal fun <T> guideIndex(entries: List<T>, key: String?, keyOf: (T) -> String): Int =
     entries.indexOfFirst { keyOf(it) == key }.coerceAtLeast(0)
+
+internal fun recentLiveChannels(history: List<String>, channels: List<Item>, hidden: Set<String>): List<Item> =
+    ScreenCacheLogic.inOrder(history, channels, Item::id)
+        .asSequence().filter { it.kind == Kind.LIVE && it.group !in hidden }
+        .distinctBy { it.id }.take(24).toList()
 
 internal fun guideNearbyIndices(size: Int, selected: Int, limit: Int): Sequence<Int> {
     if (size == 0 || limit <= 0) return emptySequence()

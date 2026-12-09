@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Live TV can start in a selected channel list. The guide and the player channel list also offer recently watched channels.
+- Movies reads saved ratings when the catalogue opens and keeps ready rows visible while their grouping and rankings refresh.
 - The live channel list shows the current programme from the guide, including information available on another quality variant. It labels an upcoming programme or a missing schedule when the current title is unavailable.
 - Movies prepares the first provider row before the full catalogue rankings and reuses recently displayed movie rows when returning to the tab.
 - Moving to another movie while a trailer plays stops the previous preview and keeps the player ready for the next selection.

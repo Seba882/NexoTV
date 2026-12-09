@@ -5,12 +5,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -123,7 +125,9 @@ object MetaRepo {
     private val slimTs = ConcurrentHashMap<String, Long>()
     private val missTs = ConcurrentHashMap<String, Long>()
     @Volatile private var dirty = false
-    private val indexLoaded = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val indexLoadLock = Mutex()
+    internal var indexLoaded by androidx.compose.runtime.mutableStateOf(false)
+        private set
     private val indexSaveLock = Mutex()
     private val indexScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val indexScheduleLock = Any()
@@ -138,13 +142,22 @@ object MetaRepo {
      * updated playlist only really new titles are queried at TMDB.
      */
     suspend fun loadIndex(c: Context) = withContext(Dispatchers.IO) {
-        if (!indexLoaded.compareAndSet(false, true)) return@withContext
+        indexLoadLock.withLock {
+            if (!indexLoaded) {
+                readIndex(c) { ensureActive() }
+                withContext(Dispatchers.Main) { indexLoaded = true }
+            }
+        }
+    }
+
+    private fun readIndex(c: Context, checkpoint: () -> Unit) {
         try {
             val f = File(dir(c), "_slim.idx")
-            if (!f.exists()) return@withContext
+            if (!f.exists()) return
             val now = System.currentTimeMillis()
             f.bufferedReader().useLines { lines ->
                 for (line in lines) {
+                    checkpoint()
                     val t = line.indexOf('\t')
                     if (t <= 0) continue
                     val k = line.substring(0, t)
@@ -185,6 +198,8 @@ object MetaRepo {
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
         }
     }

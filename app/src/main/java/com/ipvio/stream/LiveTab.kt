@@ -160,6 +160,8 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
     val favCats = CatFavs.list.filter { it in groups && it !in HiddenCats.list }
     val myLists = ChannelLists.lists.toList()
     val hiddenGroups = HiddenCats.list.toSet()
+    val history = History.ids.toList()
+    val recent = remember(live, history, hiddenGroups) { recentLiveChannels(history, live, hiddenGroups) }
     val polsatBox = remember(live, hiddenGroups) {
         ChannelOverlayCache.polsatBox.get(live, hiddenGroups) { PolsatBoxOrder.channels(live, hiddenGroups) }
     }
@@ -178,7 +180,8 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
     val liveOrderKeys = (genreKeys + favCats + groups.keys.toList()).distinct()
     // Every move saves the whole own order: include hidden categories and genre rows, or they would be dropped (T-077)
     val liveMoveKeys = (liveOrderKeys + groupsAll.keys.toList()).distinct()
-    val names = (if (PlaylistStore.lists.size > 1) listOf("PL") else emptyList()) + listOf("HOME", "GUIDE", "SEARCH", "MULTI", FAV_CAT) +
+    val names = (if (PlaylistStore.lists.size > 1) listOf("PL") else emptyList()) +
+        listOf("HOME", "GUIDE", "SEARCH", "MULTI", FAV_CAT, GuidePosition.RECENT) +
         (if (recs.isNotEmpty()) listOf("REC") else emptyList()) + myLists.map { ChannelListLogic.key(it) } + listOf("NEW", "ALL") +
         listOfNotNull(PolsatBoxOrder.KEY.takeIf { polsatBox.isNotEmpty() }) +
         CatOrder.sorted(CatOrder.LIVE, liveOrderKeys).filter { it !in HiddenCats.list } +
@@ -201,6 +204,7 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
     }
     val rawList = when {
         sel == FAV_CAT -> favs
+        sel == GuidePosition.RECENT -> recent
         sel == "ALL" -> live
         sel == PolsatBoxOrder.KEY -> polsatBox
         sel == "SEARCH" -> searchRes
@@ -420,6 +424,7 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
                     }
                     val label = when {
                         n == FAV_CAT -> "Favoriten"
+                        n == GuidePosition.RECENT -> "Zuletzt geschaut"
                         n == "HOME" -> "Start"
                         n == "ALL" -> "Alle Sender"
                         n == PolsatBoxOrder.KEY -> PolsatBoxOrder.LABEL
@@ -431,6 +436,7 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
                     val icon = when {
                         n == FAV_CAT || n in CatFavs.list -> AIcon.Star
                         n == "REC" -> AIcon.Download
+                        n == GuidePosition.RECENT -> AIcon.History
                         n == "HOME" -> AIcon.Live
                         LiveGenre.isGenreKey(n) -> AIcon.Live
                         ml != null || n == PolsatBoxOrder.KEY -> AIcon.Lists
@@ -438,6 +444,7 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
                     }
                     val count = when {
                         n == FAV_CAT -> favs.size
+                        n == GuidePosition.RECENT -> recent.size
                         n == "ALL" -> live.size
                         n == PolsatBoxOrder.KEY -> polsatBox.size
                         n == "HOME" -> 0
@@ -473,7 +480,7 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
                                 } else Modifier
                             ),
                             onFocus = { hot = n; inChannels = false; catFocusIdx = i }, onRight = { enterChannels() },
-                            onFav = { if (ml != null) listMenu = true else if (plainCat) catMenu = true else if (LiveGenre.isGenreKey(n)) genMenu = true else if (n != FAV_CAT && n != "ALL" && n != "REC" && n != PolsatBoxOrder.KEY && !LiveGenre.isGenreKey(n)) CatFavs.toggle(ctx, n) },
+                            onFav = { if (ml != null) listMenu = true else if (plainCat) catMenu = true else if (LiveGenre.isGenreKey(n)) genMenu = true else if (n !in listOf(FAV_CAT, "ALL", "REC", PolsatBoxOrder.KEY, GuidePosition.RECENT)) CatFavs.toggle(ctx, n) },
                             icon = icon, raw = ml != null,
                             floating = moveCat && floatingCat == n
                         ) { if (floatingCat == null) { hot = n; enterChannels() } }   // touch: a tap does not move focus, so set the category here
