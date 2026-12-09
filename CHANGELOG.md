@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- The movie browser offers a Polish audio filter based on verified audio tracks, alongside the production country filter.
+- XMLTV retries a shortened import once when heap usage drops. The available guide stays visible during the retry.
+- The TV guide prepares quality variants for the selected list in the background. Opening the guide no longer waits on grouping every visible category.
 - Live TV can start in a selected channel list. The guide and the player channel list also offer recently watched channels.
 - Movies reads saved ratings when the catalogue opens and keeps ready rows visible while their grouping and rankings refresh.
 - The live channel list shows the current programme from the guide, including information available on another quality variant. It labels an upcoming programme or a missing schedule when the current title is unavailable.

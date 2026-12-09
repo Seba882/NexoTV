@@ -8,6 +8,8 @@ import java.util.Locale
  */
 object LangScanLogic {
     data class Langs(val audio: Set<String>, val subs: Set<String>) {
+        fun hasAudio(lang: String): Boolean = norm(lang) in audio
+
         /** The title has [lang] as audio or subtitles. */
         fun has(lang: String): Boolean = norm(lang).let { it in audio || it in subs }
         val isEmpty get() = audio.isEmpty() && subs.isEmpty()

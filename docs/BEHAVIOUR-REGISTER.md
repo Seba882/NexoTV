@@ -266,7 +266,7 @@ Format used by `behaviour-check.sh`: one line `- Marker: \`text\` in \`path\`` p
 
 - Expected: unused channel entries and programmes beyond the active schedule window are skipped. A guide refresh publishes the programme list and its channel mappings together. Full descriptions remain readable for retained programmes.
 - Marker: `val ch = p.getAttributeValue(null, "channel")?.lowercase()?.takeIf(wanted::contains)` in `app/src/main/java/com/ipvio/stream/Epg.kt`
-- Marker: `schedule = Schedule(programmes, red, bi)` in `app/src/main/java/com/ipvio/stream/Epg.kt`
+- Marker: `schedule = Schedule(map, red, bi)` in `app/src/main/java/com/ipvio/stream/Epg.kt`
 - Test steps: load XMLTV with listed and unlisted channels and entries outside the time window. Confirm the listed channels' current shows and open a long description. Change the XMLTV guide and check that the new schedule appears after reloading it.
 - Status: the emulator loaded the listed channels after skipping unwanted and expired entries with nested markup and showed a complete retained description. JVM tests cover the time window and nearby row order.
 
@@ -414,3 +414,24 @@ Format used by `behaviour-check.sh`: one line `- Marker: \`text\` in \`path\`` p
 - Marker: `activeCat == GuidePosition.RECENT -> recent` in `app/src/main/java/com/ipvio/stream/PlayerLive.kt`
 - Test steps: open Live TV, choose the gear, then Default Live TV list. Choose Polsat Box lineup. Leave Live TV, return and restart the app. Start two channels and open Recently watched in the guide and in the player channel list. Check the order. Select an own list, delete it, and reopen the guide.
 - Status: verified both default selections after restart, playback order, the player drawer and return to the guide on Android TV. Unit tests cover filtering and the history limit. Deleting a saved own list was inspected in code.
+
+### B-051 Large live channel lists leave the guide responsive (T-106)
+
+- Expected: the guide can render its controls while grouping a selected list. Grouped counts appear for prepared categories. The selected category keeps the same quality order, tuning and programme lookup.
+- Marker: `withContext(Dispatchers.Default) { category.prepare() }` in `app/src/main/java/com/ipvio/stream/PlayerGuide.kt`
+- Test steps: open the guide from a cold start with 10,129 live entries and quality bundling on. Return from Movies, select a provider category and scroll. Check the first channel and its quality alternatives. Repeat in the Weak device profile.
+- Status: Android TV emulator checks covered a 102,352-item catalogue, return from Movies, scrolling, quality order, the empty Recently watched list and returning to All channels. Physical-device measurements are pending.
+
+### B-052 Polish production and Polish audio filters (T-107)
+
+- Expected: filtering by the production country Poland includes known Polish productions. Polish audio includes movies carrying a verified Polish audio track from any production country. Polish subtitles alone do not match. The language check can inspect different copies of a movie.
+- Marker: `BrowseTracks.POLISH_AUDIO ->` in `app/src/main/java/com/ipvio/stream/BrowseScreen.kt`
+- Test steps: open All movies with one Polish film, one foreign film with Polish audio and one foreign film with Polish subtitles only. Compare Country > Poland with Audio tracks > Polish audio after checking languages. Enable quality bundling and include a film whose secondary copy has Polish audio.
+- Status: the track-matching rule is covered by unit tests. Device navigation and provider data are pending.
+
+### B-053 Automatic retry for a shortened XMLTV import (T-108)
+
+- Expected: after a shortened import, XMLTV checks heap usage after a minute and makes one new import attempt if there is enough room. It keeps the available guide until a complete response is ready. A newer load cancels the pending retry.
+- Marker: `if (!importSchedule(retry = false)) return@launch` in `app/src/main/java/com/ipvio/stream/Epg.kt`
+- Test steps: start with an XMLTV source big enough to trigger the memory guard. Free memory, wait for the automatic retry and check that the warning clears only when a complete guide is available. Repeat with a failed response, then with a manual reload during the delay.
+- Status: the debug APK built and the JVM suite passed. Reproducing the memory-pressure cycle on a TV device is pending.

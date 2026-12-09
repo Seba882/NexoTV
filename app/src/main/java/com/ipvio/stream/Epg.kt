@@ -94,6 +94,9 @@ object Xmltv {
     private val client = Net.withTimeouts(20, 180)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cacheWrite = Mutex()
+    private const val RETRY_INTERVAL_MS = 60_000L
+    private const val RETRY_MEMORY_CHECKS = 3
+    private const val RETRY_HEAP_LIMIT = 0.60
     private var job: Job? = null
     private var request = 0L
 
@@ -179,9 +182,6 @@ object Xmltv {
             }
             if (delayMs > 0) delay(delayMs)
             val wanted = liveItems.mapNotNull { it.tvgId?.lowercase() }.toHashSet()
-            val map = HashMap<String, MutableList<EpgEntry>>()
-            var err: String? = null
-            var truncated = false
             // Channels with archive (catchup): also keep past shows (at most 7 days, memory)
             val past = HashMap<String, Int>()
             for (it in liveItems) {
@@ -190,38 +190,58 @@ object Xmltv {
                 val k = id.lowercase()
                 past[k] = maxOf(past[k] ?: 0, d.coerceAtMost(7))
             }
-            val red = HashMap<String, String>()
-            val bi = HashMap<String, String>()
-            EpgDescriptions.create(cacheDir).use { descriptions ->
-                for (u in all) {
-                    currentCoroutineContext().ensureActive()
-                    try {
-                        if (parse(u, wanted, map, past, chans, red, bi, descriptions)) truncated = true
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        err = if (e is PlaylistError) e.message else e.javaClass.simpleName
-                    }
-                }
-                currentCoroutineContext().ensureActive()
-                descriptions?.publish()
-            }
-            val programmes = map.mapValues { (_, entries) -> entries.sortedBy(EpgEntry::start) }
             val context = currentCoroutineContext()
-            context.ensureActive()
-            if (programmes.isEmpty()) {
-                val message = if (published.startup) "Aktualisierung fehlgeschlagen. Gespeichertes TV-Programm wird angezeigt."
-                    else "Keine Programmdaten erhalten (${err ?: "leer"})"
-                update(id, message)
-                return@launch
+            suspend fun importSchedule(retry: Boolean): Boolean {
+                val map = HashMap<String, MutableList<EpgEntry>>()
+                val red = HashMap<String, String>()
+                val bi = HashMap<String, String>()
+                var err: String? = null
+                var truncated = false
+                EpgDescriptions.create(cacheDir).use { descriptions ->
+                    for (u in all) {
+                        context.ensureActive()
+                        try {
+                            if (parse(u, wanted, map, past, chans, red, bi, descriptions)) truncated = true
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            err = if (e is PlaylistError) e.message else e.javaClass.simpleName
+                        }
+                    }
+                    context.ensureActive()
+                    // Leave the shortened schedule and its descriptions available if the retry cannot replace it.
+                    if (retry && (truncated || err != null || map.isEmpty())) return truncated
+                    if (map.isNotEmpty()) descriptions?.publish()
+                }
+                if (map.isEmpty()) {
+                    val message = if (published.startup) "Aktualisierung fehlgeschlagen. Gespeichertes TV-Programm wird angezeigt."
+                        else "Keine Programmdaten erhalten (${err ?: "leer"})"
+                    update(id, message)
+                    return truncated
+                }
+
+                for (entries in map.values) {
+                    context.ensureActive()
+                    entries.sortBy(EpgEntry::start)
+                }
+                val schedule = Schedule(map, red, bi)
+                val message = if (truncated) "Geladen: ${map.size} Sender mit Programm (gekürzt, Speicher knapp)"
+                    else "Geladen: ${map.size} Sender mit Programm"
+                update(id, message, Published(key, schedule))
+                if (red.isNotEmpty() || bi.isNotEmpty()) Diag.note("Guide: ${red.size} channels matched by a similar ID or name, ${bi.size} channels without tvg-id matched by name")
+                if (err == null) cacheWrite.withLock {
+                    cache.write(key, map, red, bi, System.currentTimeMillis() / 1000) { context.ensureActive() }
+                }
+                return truncated
             }
-            val schedule = Schedule(programmes, red, bi)
-            val message = if (truncated) "Geladen: ${programmes.size} Sender mit Programm (gekürzt, Speicher knapp)"
-                else "Geladen: ${programmes.size} Sender mit Programm"
-            update(id, message, Published(key, schedule))
-            if (red.isNotEmpty() || bi.isNotEmpty()) Diag.note("Guide: ${red.size} channels matched by a similar ID or name, ${bi.size} channels without tvg-id matched by name")
-            if (err == null) cacheWrite.withLock {
-                cache.write(key, programmes, red, bi, System.currentTimeMillis() / 1000) { context.ensureActive() }
+
+            if (!importSchedule(retry = false)) return@launch
+            repeat(RETRY_MEMORY_CHECKS) {
+                delay(RETRY_INTERVAL_MS)
+                if (!Mem.heapTight(RETRY_HEAP_LIMIT)) {
+                    importSchedule(retry = true)
+                    return@launch
+                }
             }
         }
     }

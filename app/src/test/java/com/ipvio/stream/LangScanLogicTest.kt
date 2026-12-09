@@ -22,4 +22,16 @@ class LangScanLogicTest {
         assertEquals("-", LangScanLogic.encode(null))
         assertNull(LangScanLogic.decode("-"))
     }
+
+    @Test
+    fun polishAudioRequiresAPolishAudioTrack() {
+        val dubbed = LangScanLogic.of(listOf("eng", "pol"), emptyList())
+        val subtitled = LangScanLogic.of(listOf("eng"), listOf("pol"))
+        val unknown = LangScanLogic.of(listOf(null, "und"), emptyList())
+
+        assertTrue(LangScanLogic.decode(LangScanLogic.encode(dubbed))!!.hasAudio("pl"))
+        assertFalse(subtitled.hasAudio("pl"))
+        assertTrue(subtitled.has("pl"))
+        assertFalse(unknown.hasAudio("pl"))
+    }
 }
