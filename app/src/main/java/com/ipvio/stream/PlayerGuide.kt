@@ -104,6 +104,13 @@ object GuidePrefs {
         Profiles.sp(c, "ipvio_guide").edit()
             .putInt("zoom", zoom).putInt("row", rowSize).putBoolean("past", hidePast).apply()
     }
+
+    fun startCategory(c: Context): String =
+        Profiles.sp(c, "ipvio_guide").getString("start_category", null) ?: GuidePosition.ALL
+
+    fun setStartCategory(c: Context, key: String) {
+        Profiles.sp(c, "ipvio_guide").edit().putString("start_category", key).apply()
+    }
 }
 
 @Composable
@@ -150,6 +157,8 @@ fun Guide(
     var inCats by remember { mutableStateOf(false) }
     var rowReq by remember { mutableStateOf<FocusRequester?>(null) }
     var showSettings by remember { mutableStateOf(false) }
+    var showStartCategory by remember { mutableStateOf(false) }
+    var startCategory by remember(ctx, Profiles.active) { mutableStateOf(GuidePrefs.startCategory(ctx)) }
     var showSearch by remember { mutableStateOf(false) }
     val readFocus = remember { FocusRequester() }
     var reading by remember { mutableStateOf<Pair<Item, EpgEntry>?>(null) }
@@ -170,16 +179,24 @@ fun Guide(
     val channelLists = ChannelLists.lists.toList()
     val hiddenNames = HiddenCats.list.toList()
     val hidden = remember(hiddenNames) { hiddenNames.toHashSet() }
+    val history = History.ids.toList()
+    val recent = remember(visible, hidden, history) { recentLiveChannels(history, visible, hidden) }
     val cats = remember(visibleList, visible, bundleOn, favs, channelLists, hidden, AppSettings.ipvioFilter, LiveSettings.genres, CatOrder.version) {
         guideCategories(visibleList, visible, bundleOn, favs, channelLists, hidden)
     }
+    val categories = remember(cats, recent, bundleOn) {
+        // Keep regular category bundles while the short history changes.
+        cats.takeWhile { it.key == "current" || it.key == GuidePosition.ALL } +
+            GuideCat(GuidePosition.RECENT, "Zuletzt geschaut", recent, AIcon.History, bundleOn) +
+            cats.dropWhile { it.key == "current" || it.key == GuidePosition.ALL }
+    }
     var categoryKey by remember { mutableStateOf(position?.categoryKey) }
-    val catIdx = remember(cats, categoryKey) { guideIndex(cats, categoryKey, GuideCat::key) }
-    val selected = cats[catIdx]
+    val catIdx = remember(categories, categoryKey) { guideIndex(categories, categoryKey, GuideCat::key) }
+    val selected = categories[catIdx]
     val selectedKey = selected.key
     val shown = selected.items
     val catState = rememberLazyListState(maxOf(catIdx - 1, 0))
-    val categoryKeys = remember(cats) { cats.map { it.key } }
+    val categoryKeys = remember(categories) { categories.map { it.key } }
     val categoryFocus = remember(categoryKeys) { List(categoryKeys.size) { FocusRequester() } }
     val catReq = if (shown.isEmpty() && standalone) focus else categoryFocus[catIdx]
     val idx = remember(selected, restoreChannel) {
@@ -325,6 +342,23 @@ fun Guide(
                     if (onLists != null) SmallPill("Eigene Senderlisten", icon = AIcon.Lists, onClick = onLists)
                     Box {
                         SmallPill("", icon = AIcon.Gear) { showSettings = true }
+                        if (showStartCategory) {
+                            val choices = categories.filter { it.key != "current" }
+                            OptionPopup(choices.map(GuideCat::displayName),
+                                guideIndex(choices, startCategory, GuideCat::key),
+                                onDismiss = { showStartCategory = false }) { index ->
+                                val key = choices[index].key
+                                showStartCategory = false
+                                startCategory = key
+                                GuidePrefs.setStartCategory(ctx, key)
+                                categoryKey = key
+                                onPosition(GuidePosition(key))
+                                jumpScope.launch {
+                                    catState.scrollToItem(maxOf(index - 1, 0))
+                                    focusSoon(600) { request(focus) }
+                                }
+                            }
+                        }
                         choosingQuality?.let { channel ->
                             val choices = selected.qualityChoices(channel.id)
                             if (choices.size > 1) OptionPopup(choices.map(LiveBundleLogic::variantLabel), 0,
@@ -361,6 +395,10 @@ fun Guide(
                                         Text("Vergangene Sendungen", color = Color.White, fontSize = 15.sp)
                                         SmallPill(if (GuidePrefs.hidePast) "Ausblenden" else "Abdunkeln") { GuidePrefs.hidePast = !GuidePrefs.hidePast; GuidePrefs.save(ctx) }
                                     }
+                                    if (standalone) SmallPill("Startliste für Live-TV", icon = AIcon.Lists) {
+                                        showSettings = false
+                                        showStartCategory = true
+                                    }
                                     Text("Zurück: Sendung, Sender, Kategorie, dann schließen", color = Muted, fontSize = 13.sp)
                                     Text("Jetzt ${hhmm(nowSec)} · Zeitzone ${epgZone().id} (änderbar unter Einstellungen > Sprache & Region)", color = Muted, fontSize = 13.sp)
                                 }
@@ -394,7 +432,7 @@ fun Guide(
                     .onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown || event.nativeKeyEvent.repeatCount > 0 ||
                             (event.key != Key.DirectionDown && event.key != Key.DirectionUp)) return@onPreviewKeyEvent false
-                        val target = GuideWrapLogic.wrapTarget(catIdx, cats.size, event.key == Key.DirectionDown) ?: return@onPreviewKeyEvent false
+                        val target = GuideWrapLogic.wrapTarget(catIdx, categories.size, event.key == Key.DirectionDown) ?: return@onPreviewKeyEvent false
                         jumpScope.launch {
                             catState.scrollToItem(target)
                             focusSoon(360) { request(categoryFocus[target]) }
@@ -405,7 +443,7 @@ fun Guide(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                itemsIndexed(cats, key = { _, c -> c.key }) { ci, c ->
+                itemsIndexed(categories, key = { _, c -> c.key }) { ci, c ->
                     val req = if (ci == catIdx) catReq else categoryFocus[ci]
                     GuideCatRow(c, ci == catIdx, Modifier.focusRequester(req),
                         onFocus = { inCats = true; inBlock = false; categoryKey = c.key }, onLeft = onClose) {
@@ -563,7 +601,7 @@ private fun guideCategories(
     val byId = if (favouriteIds.isEmpty() && channelLists.isEmpty()) emptyMap()
         else ChannelOverlayCache.byId.get(all) { all.associateBy { it.id } }
     val favs = favouriteIds.mapNotNull { byId[it] }
-    if (favs.isNotEmpty()) add("favorites", "Favoriten", favs, AIcon.Star)
+    if (favs.isNotEmpty()) add(GuidePosition.FAVORITES, "Favoriten", favs, AIcon.Star)
     for (l in channelLists) {
         val items = l.ids.mapNotNull { byId[it] }
         if (items.isNotEmpty()) add(ChannelListLogic.key(l), l.name, items, AIcon.Lists)

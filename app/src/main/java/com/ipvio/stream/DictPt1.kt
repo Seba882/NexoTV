@@ -60,6 +60,7 @@ In deiner Playlist¦Na sua lista
 {#0} weitere Titel dieser Person sind nicht in deiner Playlist.¦Mais {#0} títulos desta pessoa não estão na sua lista.
 Lade …¦Carregando …
 Zuletzt geschaut¦Assistidos recentemente
+Startliste für Live-TV¦Lista padrão de TV ao vivo
 Meine Liste¦Minha lista
 In Meiner Liste¦Na minha lista
 Filter¦Filtros

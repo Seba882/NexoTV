@@ -98,6 +98,7 @@ In deiner Playlist¦In your playlist¦Playlistinizde¦U tvojoj playlisti¦U tvoj
 {#0} weitere Titel dieser Person sind nicht in deiner Playlist.¦{#0} more titles by this person are not in your playlist.¦Bu kişinin {#0} yapımı daha playlistinizde yok.¦Još {#0} naslova ove osobe nije u tvojoj playlisti.¦Još {#0} naslova ove osobe nije u tvojoj playlisti.¦Još {#0} naslova ove osobe nije u tvojoj plejlisti.¦{#0} títulos más de esta persona no están en tu lista.¦{#0} autres titres de cette personne ne sont pas dans ta playlist.¦Altri {#0} titoli di questa persona non sono nella tua playlist.
 Lade …¦Loading …¦Yükleniyor …¦Učitavanje …¦Učitavanje …¦Učitavanje …¦Cargando …¦Chargement …¦Caricamento …
 Zuletzt geschaut¦Recently watched¦Son izlenenler¦Nedavno gledano¦Nedavno gledano¦Nedavno gledano¦Visto recientemente¦Vus récemment¦Visti di recente
+Startliste für Live-TV¦Default Live TV list¦Varsayılan canlı TV listesi¦Zadani popis TV-a uživo¦Zadani popis TV-a uživo¦Podrazumevana lista TV-a uživo¦Lista predeterminada de TV en directo¦Liste TV en direct par défaut¦Elenco TV in diretta predefinito
 Meine Liste¦My list¦Listem¦Moja lista¦Moja lista¦Moja lista¦Mi lista¦Ma liste¦La mia lista
 In Meiner Liste¦In my list¦Listemde¦U mojoj listi¦U mojoj listi¦U mojoj listi¦En mi lista¦Dans ma liste¦Nella mia lista
 Filter¦Filters¦Filtreler¦Filteri¦Filtri¦Filteri¦Filtros¦Filtres¦Filtri

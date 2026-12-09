@@ -50,6 +50,32 @@ class VodBundleLogicTest {
         assertNotSame(afterReplacement, caches.get(all, first))
     }
 
+    @Test fun visibleProviderShelfKeepsItsCardsUntilTheUpdatedGroupingIsReady() {
+        val shelves = MovieShelfCache()
+        val first = listOf(m("hd", "Dune HD", 2021))
+        val updated = listOf(m("uhd", "Dune 4K", 2021))
+        val visibleKey = "Action" to "tags"
+        val original = MovieShelfCache.Group("Action", byGenre = false, metadataVersion = 1)
+        shelves.groups.get(shelves.groups, original) { first }
+        shelves.visibleProviderGroups.replace(shelves.groups, visibleKey, first)
+        assertNull(shelves.groups.peek(shelves.groups, original.copy(metadataVersion = 2)))
+        assertSame(first, shelves.visibleProviderGroups.peek(shelves.groups, visibleKey))
+        assertNull(shelves.visibleProviderGroups.peek(shelves.groups, "Action" to "other tags"))
+        shelves.visibleProviderGroups.replace(shelves.groups, visibleKey, updated)
+        assertSame(updated, shelves.visibleProviderGroups.peek(shelves.groups, visibleKey))
+        assertNull(shelves.visibleProviderGroups.peek(ArrayList(first), visibleKey))
+    }
+
+    @Test fun previousRankingIsAvailableForTheSameCatalogueWhileAMetadataRevisionIsPending() {
+        val rankings = LastResults<List<Item>>()
+        val catalogue = listOf(m("ranked", "Arrival", 2016))
+        rankings.get(catalogue, false to 1) { catalogue }
+        assertNull(rankings.peek(catalogue, false to 2))
+        assertSame(catalogue, rankings.peekMatching(catalogue) { (it as Pair<*, *>).first == false })
+        assertNull(rankings.peekMatching(catalogue) { (it as Pair<*, *>).first == true })
+        assertNull(rankings.peekMatching(ArrayList(catalogue)) { true })
+    }
+
     @Test fun sameMovieDifferentQualities_bestFirst() {
         val movies = listOf(m("1", "Dune", 2021), m("2", "NF - Dune 4K", 2021, "4K"), m("3", "Dune FHD", 2021, "FHD"))
         val r = VodBundleLogic.bundle(movies)

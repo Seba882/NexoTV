@@ -7,6 +7,10 @@ The former log is kept unchanged in `docs/tasks/WORK_STATE-history.md`. Do not a
 
 ## Current task
 
+2026-12-09. [Live TV default list and channel history](T-105-live-tv-default-and-history.md) adds a per-profile starting channel list and a recently watched channel list to Live TV.
+
+2026-12-09. [Stable movie rows while metadata loads](T-104-stable-movie-rows.md) addresses the missing cards visible in the recordings. Movies reads stored ratings and keeps available cards on screen during enrichment. The Shield exit is still undiagnosed.
+
 2026-12-08. [Channel guide and movie navigation](T-103-channel-guide-and-movie-navigation.md) covers current programmes in live channel rows, movie tab entry with 12,000 and 50,000 titles, and switching away from a playing trailer. All three paths were exercised on Android TV. A physical Fire TV timing check is pending.
 
 2026-12-07. [Live TV and catalogue startup](T-102-live-and-movie-startup.md) makes the guide independent of movie catalogue preparation, shows provider categories while ranking rows are being computed and reduces optional guide prefetch on the Weak device profile. The debug APK built, 878 JVM tests passed and the Android TV emulator opened the guide and movie categories with 12,000 fixture movies. Fire TV testing is pending.

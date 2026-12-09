@@ -327,7 +327,7 @@ Format used by `behaviour-check.sh`: one line `- Marker: \`text\` in \`path\`` p
 
 - Expected: Home and Movies rows, category previews and the full title grid show one card per movie with Bundle movie qualities enabled. The details show each available quality and its playlist. Selecting one playlist keeps its own card and category membership. Remakes remain separate.
 - Marker: `val identity = VodBundleLogic.Identity(all, cachedId, checkpoint)` in `app/src/main/java/com/ipvio/stream/MovieSourcesLogic.kt`
-- Marker: `val cards = bundledMovieCards(list` in `app/src/main/java/com/ipvio/stream/HomeScreen.kt`
+- Marker: `val cards = prepared ?: bundledMovieCards(list` in `app/src/main/java/com/ipvio/stream/HomeScreen.kt`
 - Marker: `bundledMovieCards(source` in `app/src/main/java/com/ipvio/stream/CategoriesScreen.kt`
 - Test steps: load two playlists with the same film in FHD, 4K and HD and with different categories. Check Home, Movies, the category preview and its full title list. Check the playlist names and qualities in Sources. Select the FHD playlist alone and open its version. Use a second test with two remakes or conflicting TMDB IDs.
 - Status: verified the grouped cards, category membership, three named sources and single-playlist selection on an Android TV emulator. Unit tests verify TMDB aliases, the year fallback and remake separation.
@@ -391,6 +391,14 @@ Format used by `behaviour-check.sh`: one line `- Marker: \`text\` in \`path\`` p
 - Test steps: start in Live TV with a large movie catalogue. Open Movies, return to Live TV and reopen Movies. In Categories, verify the complete counts. Switch the selected playlist and check that its movies are shown.
 - Status: timed the first visible card and four returns with 12,000 and 50,000 synthetic movies on an Android TV emulator. Unit tests cover separate playlist selections, visibility changes and cache size limits.
 
+### B-049 Ready movie cards stay visible during catalogue enrichment (T-104)
+
+- Expected: opening Movies starts reading saved ratings. Prepared rankings are published with their cards. Existing rows remain usable while the metadata refreshes for the same catalogue and display settings. Changing profile, playlist or the visibility of a category requires matching data.
+- Marker: `if (readStoredMetadata && !MetaRepo.indexLoaded) MetaRepo.loadIndex(ctx)` in `app/src/main/java/com/ipvio/stream/HomeScreen.kt`
+- Marker: `val cards = prepared ?: bundledMovieCards(list` in `app/src/main/java/com/ipvio/stream/HomeScreen.kt`
+- Test steps: use a large playlist with saved ratings. Open Movies from Live TV and time Popular movies until its first card is visible. Switch to Live TV and back three times. Check that the ranked card stays visible and try opening it. Check the provider categories while the saved index is loading.
+- Status: exercised the ranking and return flow with 50,000 synthetic movies and saved ratings on Android TV. The reported Shield exit needs a crash log.
+
 ### B-048 Navigation while a trailer is playing (T-103)
 
 - Expected: when the selected film changes, its trailer stops and focus can move to the next card immediately. After the normal preview delay, the newly selected film can play. Leaving the app releases the player.
@@ -398,3 +406,11 @@ Format used by `behaviour-check.sh`: one line `- Marker: \`text\` in \`path\`` p
 - Marker: `DisposableEffect(host, page) { onDispose { host.stop(page) } }` in `app/src/main/java/com/ipvio/stream/TrailerPreview.kt`
 - Test steps: enable automatic previews, open a category in Cinema view, let a trailer play and press Right. Repeat on the next film, then press Home during the third trailer. Check the highlighted card, picture and audio after each move.
 - Status: tested three successive local video previews on an Android TV emulator. Focus moved in 21 ms and 23 ms on the two Right presses. Home cleared the final player. Physical Fire TV and external video services were not measured.
+
+### B-050 Default Live TV list and recently watched channels (T-105)
+
+- Expected: the Live TV guide opens the selected default list for the active profile on entry and after restart. Back from playback restores the guide list used to start the channel. An unavailable list falls back to All channels. Recently watched is ordered by the latest playback and excludes films, hidden groups and inaccessible channels.
+- Marker: `GuidePrefs.setStartCategory(ctx, key)` in `app/src/main/java/com/ipvio/stream/PlayerGuide.kt`
+- Marker: `activeCat == GuidePosition.RECENT -> recent` in `app/src/main/java/com/ipvio/stream/PlayerLive.kt`
+- Test steps: open Live TV, choose the gear, then Default Live TV list. Choose Polsat Box lineup. Leave Live TV, return and restart the app. Start two channels and open Recently watched in the guide and in the player channel list. Check the order. Select an own list, delete it, and reopen the guide.
+- Status: verified both default selections after restart, playback order, the player drawer and return to the guide on Android TV. Unit tests cover filtering and the history limit. Deleting a saved own list was inspected in code.

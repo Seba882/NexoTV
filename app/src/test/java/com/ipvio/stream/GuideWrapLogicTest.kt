@@ -6,6 +6,21 @@ import org.junit.Test
 
 class GuideWrapLogicTest {
 
+    @Test fun recentLiveChannelsKeepWatchOrderAndExcludeUnavailableChannels() {
+        val one = Item("one", Kind.LIVE, "One", null, "https://example.org/one", null, "News")
+        val two = one.copy(id = "two")
+        val hidden = one.copy(id = "hidden", group = "Hidden")
+        val movie = one.copy(id = "movie", kind = Kind.MOVIE)
+        val history = listOf("missing", "two", "hidden", "movie", "one", "two")
+        assertEquals(listOf(two, one), recentLiveChannels(history, listOf(one, movie, hidden, two), setOf("Hidden")))
+        assertEquals(listOf(two), recentLiveChannels(history, listOf(two), emptySet()))
+    }
+
+    @Test fun recentLiveChannelsKeepOnlyTheFirst24AvailableEntries() {
+        val channels = List(40) { i -> Item("$i", Kind.LIVE, "Channel $i", null, "https://example.org/$i", null, "News") }
+        assertEquals(channels.takeLast(24).reversed(), recentLiveChannels(channels.map { it.id }.reversed(), channels, emptySet()))
+    }
+
     @Test fun preloadVisitsOnlyTheNearbyRowsInDistanceOrder() {
         assertEquals(listOf(500, 499, 501, 498, 502), guideNearbyIndices(100_000, 500, 5).toList())
         assertEquals(listOf(7, 6, 5, 4), guideNearbyIndices(8, 7, 4).toList())
