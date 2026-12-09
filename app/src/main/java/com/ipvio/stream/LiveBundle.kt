@@ -135,11 +135,20 @@ object LiveBundleLogic {
     private val cache = ArrayList<Pair<List<Item>, Result>>()
 
     @Synchronized
+    internal fun cachedBundle(items: List<Item>): Result? =
+        cache.firstOrNull { it.first === items }?.second
+
     fun bundle(items: List<Item>): Result {
-        cache.firstOrNull { it.first === items }?.let { return it.second }
-        val r = bundleNow(items)
-        if (items.size > 300) { cache.add(0, items to r); while (cache.size > 6) cache.removeAt(cache.size - 1) }
-        return r
+        cachedBundle(items)?.let { return it }
+        val result = bundleNow(items)
+        return synchronized(this) {
+            cachedBundle(items) ?: result.also {
+                if (items.size > 300) {
+                    cache.add(0, items to it)
+                    if (cache.size > 6) cache.removeAt(cache.lastIndex)
+                }
+            }
+        }
     }
 
     private fun bundleNow(items: List<Item>): Result {

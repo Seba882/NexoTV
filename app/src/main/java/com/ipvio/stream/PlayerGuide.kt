@@ -67,12 +67,14 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.lerp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Shortly after closing a selection window in the guide (Back) do not perform another back step. */
 object GuideBack {
@@ -194,17 +196,20 @@ fun Guide(
     val catIdx = remember(categories, categoryKey) { guideIndex(categories, categoryKey, GuideCat::key) }
     val selected = categories[catIdx]
     val selectedKey = selected.key
-    val shown = selected.items
+    val selection = preparedGuideCategory(selected)
+    val shown = selection?.list.orEmpty()
+    val variants = selection?.variants.orEmpty()
+    var enterRows by remember { mutableStateOf(standalone) }
     val catState = rememberLazyListState(maxOf(catIdx - 1, 0))
     val categoryKeys = remember(categories) { categories.map { it.key } }
     val categoryFocus = remember(categoryKeys) { List(categoryKeys.size) { FocusRequester() } }
-    val catReq = if (shown.isEmpty() && standalone) focus else categoryFocus[catIdx]
-    val idx = remember(selected, restoreChannel) {
+    val catReq = if (selection != null && shown.isEmpty() && standalone) focus else categoryFocus[catIdx]
+    val idx = remember(shown, variants, restoreChannel) {
         if (restoreChannel.isEmpty()) 0
-        else shown.indexOfFirst { it.id == restoreChannel || selected.variants[it.id].orEmpty().any { option -> option.id == restoreChannel } }.coerceAtLeast(0)
+        else shown.indexOfFirst { it.id == restoreChannel || variants[it.id].orEmpty().any { option -> option.id == restoreChannel } }.coerceAtLeast(0)
     }
     var choosingQuality by remember(selectedKey) { mutableStateOf<Item?>(null) }
-    val ls = key(selectedKey) { rememberLazyListState(maxOf(idx - 1, 0)) }
+    val ls = key(selectedKey, selection != null) { rememberLazyListState(maxOf(idx - 1, 0)) }
     // Row with the focus (-1 = none yet) and the first/last row requesters for the Up/Down wrap-around (#107)
     var focusedIdx by remember(selectedKey) { mutableIntStateOf(-1) }
     val wrapStartReq = remember { FocusRequester() }
@@ -248,8 +253,10 @@ fun Guide(
         onPosition(GuidePosition(group, ch.id))
         if (onPickIn == null) onPick(ch) else onPickIn(ch, source, group)
     }
-    LaunchedEffect(standalone) {
-        if (standalone) focusSoon(600) { request(focus) }
+    LaunchedEffect(enterRows, selection) {
+        if (enterRows && selection != null) {
+            if (shown.isEmpty() || focusSoon(600) { request(focus) }) enterRows = false
+        }
     }
     val shiftLatest by androidx.compose.runtime.rememberUpdatedState<(EpgEntry) -> Unit> { e -> shiftFor(e) }
     LaunchedEffect(Unit) {
@@ -292,11 +299,14 @@ fun Guide(
         }
     }
 
-    if (showSearch) GuideSearchDialog(
-        cats.first { it.key == GuidePosition.ALL }.items,
-        onPick = { ch -> showSearch = false; pick(ch, cats.first { it.key == GuidePosition.ALL }.items, GuidePosition.ALL) },
-        onClose = { showSearch = false; GuideBack.mutedUntil = System.currentTimeMillis() + 400 }
-    )
+    if (showSearch) {
+        val searchChannels = preparedGuideCategory(cats.first { it.key == GuidePosition.ALL })?.list.orEmpty()
+        GuideSearchDialog(
+            searchChannels,
+            onPick = { ch -> showSearch = false; pick(ch, searchChannels, GuidePosition.ALL) },
+            onClose = { showSearch = false; GuideBack.mutedUntil = System.currentTimeMillis() + 400 }
+        )
+    }
     // Top: header + selected show on the left, the running picture on the right (PlayerScreen shrinks it to 400 × 225 dp, top right).
     // Below: categories and program grid across the full width – so several hours are visible at once.
     Column(
@@ -355,12 +365,13 @@ fun Guide(
                                 onPosition(GuidePosition(key))
                                 jumpScope.launch {
                                     catState.scrollToItem(maxOf(index - 1, 0))
-                                    focusSoon(600) { request(focus) }
+                                    if (key == selectedKey && selection != null) focusSoon(600) { request(focus) }
+                                    else enterRows = true
                                 }
                             }
                         }
                         choosingQuality?.let { channel ->
-                            val choices = selected.qualityChoices(channel.id)
+                            val choices = selected.qualityChoices(channel.id, variants)
                             if (choices.size > 1) OptionPopup(choices.map(LiveBundleLogic::variantLabel), 0,
                                 onDismiss = { choosingQuality = null; GuideBack.mutedUntil = System.currentTimeMillis() + 400 }) { index ->
                                 choosingQuality = null
@@ -410,14 +421,14 @@ fun Guide(
                     val programme = infoE
                     Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        infoItem?.let { Text(ShowName.liveChannel(it, it.id in selected.variants), raw = true, color = Accent1, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1) }
+                        infoItem?.let { Text(ShowName.liveChannel(it, it.id in variants), raw = true, color = Accent1, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1) }
                         if (programme != null) {
                             Text("${hhmm(programme.start)} – ${hhmm(programme.end)}", raw = true, color = Muted, fontSize = 14.sp, maxLines = 1)
                             Text(programme.title, raw = true, color = Tok.TextHi, fontSize = 15.sp, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             if (programme.desc.isNotBlank()) SmallPill("Mehr lesen", readButtonModifier, icon = AIcon.Info) { readProgramme() }
                         } else Spacer(Modifier.weight(1f))
-                        infoItem?.takeIf { selected.qualityChoices(it.id).size > 1 }?.let { channel ->
+                        infoItem?.takeIf { selected.qualityChoices(it.id, variants).size > 1 }?.let { channel ->
                             SmallPill("Qualität", onClick = { choosingQuality = channel })
                         }
                     }
@@ -445,11 +456,13 @@ fun Guide(
             ) {
                 itemsIndexed(categories, key = { _, c -> c.key }) { ci, c ->
                     val req = if (ci == catIdx) catReq else categoryFocus[ci]
-                    GuideCatRow(c, ci == catIdx, Modifier.focusRequester(req),
-                        onFocus = { inCats = true; inBlock = false; categoryKey = c.key }, onLeft = onClose) {
-                        if (c.items.isNotEmpty()) {
-                            categoryKey = c.key
-                            jumpScope.launch { focusSoon(360) { request(focus) } }
+                    val count = if (ci == catIdx) selection?.list?.size else c.cached()?.list?.size
+                    GuideCatRow(c, ci == catIdx, count, Modifier.focusRequester(req),
+                        onFocus = { inCats = true; inBlock = false; enterRows = false; categoryKey = c.key }, onLeft = onClose) {
+                        categoryKey = c.key
+                        if (c.channelCount != 0) {
+                            if (c === selected && selection != null) jumpScope.launch { focusSoon(360) { request(focus) } }
+                            else enterRows = true
                         }
                     }
                 }
@@ -483,7 +496,7 @@ fun Guide(
                             if (nx > 0f && nx < viewMin * dpm) Box(Modifier.offset(x = (nx - 3f).dp).size(6.dp).clip(RoundedCornerShape(50)).background(Accent2).align(Alignment.BottomStart))
                         }
                     }
-                    if (shown.isEmpty()) Text("Keine Sender", color = Muted, fontSize = 15.sp, modifier = Modifier.padding(16.dp))
+                    if (shown.isEmpty()) Text(if (selection == null) "lädt …" else "Keine Sender", color = Muted, fontSize = 15.sp, modifier = Modifier.padding(16.dp))
                     // Up on the first channel jumps to the last one, Down on the last to the first (#107). Only on a
                     // fresh key press: a held key keeps scrolling normally and does not spin around the list.
                     fun wrapTo(target: Int) {
@@ -530,9 +543,9 @@ fun Guide(
                                 onBlock = { inB, r -> inBlock = inB; inCats = false; rowReq = r; if (inB) rowFocus.value = null },
                                 // Left from the channel column: to the categories (before: close)
                                 onClose = { focusCategory() },
-                                grouped = ch.id in selected.variants,
-                                variants = selected.variants[ch.id].orEmpty(),
-                                onChooseQuality = if (selected.qualityChoices(ch.id).size > 1) ({ choosingQuality = ch }) else null,
+                                grouped = ch.id in variants,
+                                variants = variants[ch.id].orEmpty(),
+                                onChooseQuality = if (selected.qualityChoices(ch.id, variants).size > 1) ({ choosingQuality = ch }) else null,
                                 onRead = { readProgramme(ch, it) },
                                 onArchive = { e -> onPosition(GuidePosition(selectedKey, ch.id)); onArchive(ch, e, shown) },
                                 onPick = { pick(ch, shown, selectedKey) }
@@ -563,12 +576,19 @@ private val BlockLine = Color(0xFF2A2F3B)
 
 /** A category on the left in the TV guide. */
 private class GuideCat(val key: String, val name: String, private val channels: List<Item>, val icon: AIcon?, bundleOn: Boolean) {
-    private val bundle by lazy(LazyThreadSafetyMode.NONE) { if (bundleOn) LiveBundleLogic.bundle(channels) else null }
-    val items get() = bundle?.list ?: channels
-    val variants get() = bundle?.variants.orEmpty()
+    private val ungrouped = LiveBundleLogic.Result(channels, emptyMap())
+    private val needsBundle = bundleOn && channels.size > 1
+    val channelCount get() = channels.size
+    @Volatile private var prepared: LiveBundleLogic.Result? = null
     private val choicesByChannel = HashMap<String, List<Item>>()
 
-    fun qualityChoices(channelId: String): List<Item> {
+    fun cached(): LiveBundleLogic.Result? =
+        if (needsBundle) prepared ?: LiveBundleLogic.cachedBundle(channels) else ungrouped
+
+    fun prepare(): LiveBundleLogic.Result =
+        cached() ?: LiveBundleLogic.bundle(channels).also { prepared = it }
+
+    fun qualityChoices(channelId: String, variants: Map<String, List<Item>>): List<Item> {
         val options = variants[channelId] ?: return emptyList()
         return choicesByChannel.getOrPut(channelId) { options.distinctBy(LiveBundleLogic::variantLabel) }
     }
@@ -578,6 +598,14 @@ private class GuideCat(val key: String, val name: String, private val channels: 
         AIcon.Lists -> name
         else -> Lang.tr(name)
     }
+}
+
+@Composable
+private fun preparedGuideCategory(category: GuideCat): LiveBundleLogic.Result? = key(category) {
+    val result by produceState(category.cached()) {
+        if (value == null) value = withContext(Dispatchers.Default) { category.prepare() }
+    }
+    result
 }
 
 /**
@@ -621,7 +649,7 @@ private fun guideCategories(
 }
 
 @Composable
-private fun GuideCatRow(c: GuideCat, selected: Boolean, modifier: Modifier, onFocus: () -> Unit, onLeft: () -> Unit, onClick: () -> Unit) {
+private fun GuideCatRow(c: GuideCat, selected: Boolean, count: Int?, modifier: Modifier, onFocus: () -> Unit, onLeft: () -> Unit, onClick: () -> Unit) {
     var f by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(DS.RadiusS)
     Row(
@@ -644,7 +672,7 @@ private fun GuideCatRow(c: GuideCat, selected: Boolean, modifier: Modifier, onFo
         if (c.icon != null) AppIcon(c.icon, if (c.icon == AIcon.Star) DS.Gold else if (selected) Accent1 else Muted, size = 15.dp)
         Text(c.displayName(), color = Color.White, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), raw = true)
-        Text(raw = true, text = c.items.size.toString(), color = Muted, fontSize = 13.sp)
+        if (count != null) Text(raw = true, text = count.toString(), color = Muted, fontSize = 13.sp)
     }
 }
 

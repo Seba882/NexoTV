@@ -188,6 +188,7 @@ Standardsortierung¦Domyślne sortowanie
 Gilt für alle Listen (Filme, Serien, Kategorien, Suche). „Jahr: neueste zuerst“ zeigt neue Titel oben; Titel ohne Jahr stehen am Ende. „Wie bisher“ lässt jede Liste ihre eigene Sortierung behalten.¦Dotyczy wszystkich list (filmy, seriale, kategorie, wyszukiwanie). „Rok: od najnowszych” pokazuje nowe tytuły na górze; tytuły bez roku są na końcu. „Jak dotąd” zostawia każdej liście jej własne sortowanie.
 Zwischenspeicher beschädigt¦Pamięć podręczna uszkodzona
 Tonspuren¦Ścieżki dźwiękowe
+Polnischer Ton¦Polskie audio
 Ton oder Untertitel¦dźwięk lub napisy
 Sprachen prüfen¦Sprawdź języki
 Sprachen werden geprüft¦Sprawdzanie języków

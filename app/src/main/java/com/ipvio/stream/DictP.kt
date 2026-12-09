@@ -40,6 +40,7 @@ Weihnachten¦Christmas¦Yılbaşı¦Božić¦¦¦Navidad¦Noël¦Natale¦Kerstmi
 Unterhaltung¦Entertainment¦Eğlence¦Zabava¦¦¦Entretenimiento¦Divertissement¦Intrattenimento¦Amusement
 Lifestyle¦Lifestyle¦Yaşam tarzı¦Lifestyle¦¦¦Estilo de vida¦Art de vivre¦Lifestyle¦Lifestyle
 Tonspuren¦Audio tracks¦Ses parçaları¦Audio zapisi¦¦¦Pistas de audio¦Pistes audio¦Tracce audio¦Audiosporen
+Polnischer Ton¦Polish audio¦Lehçe ses¦Poljski zvuk¦¦¦Audio en polaco¦Audio en polonais¦Audio in polacco¦Poolse audio
 Ton oder Untertitel¦audio or subtitles¦ses veya altyazı¦zvuk ili titlovi¦¦¦audio o subtítulos¦audio ou sous-titres¦audio o sottotitoli¦audio of ondertiteling
 Sprachen prüfen¦Check languages¦Dilleri kontrol et¦Provjeri jezike¦¦¦Comprobar idiomas¦Vérifier les langues¦Controlla le lingue¦Talen controleren
 Sprachen werden geprüft¦Checking languages¦Diller kontrol ediliyor¦Provjeravaju se jezici¦¦¦Comprobando idiomas¦Vérification des langues¦Controllo delle lingue¦Talen worden gecontroleerd

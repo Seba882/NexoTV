@@ -1,9 +1,23 @@
 package com.ipvio.stream
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class LiveBundleLogicTest {
+    @Test fun guideCanLookUpPreparedBundlesWithoutBuildingAnUnselectedList() {
+        val channels = List(360) { n ->
+            channel("cache-$n", "Fixture Channel ${n / 2} " + if (n % 2 == 0) "HD" else "FHD", "Fixture")
+        }
+        assertNull(LiveBundleLogic.cachedBundle(channels))
+        val prepared = LiveBundleLogic.bundle(channels)
+        assertSame(prepared, LiveBundleLogic.cachedBundle(channels))
+        assertNull(LiveBundleLogic.cachedBundle(ArrayList(channels)))
+        assertEquals(180, prepared.list.size)
+        assertEquals(channels[1].id, prepared.list.first().id)
+    }
+
     @Test fun rawGoesLastEvenWhenItAlsoAdvertisesUhd() {
         val rawUhd = channel("raw-uhd", "PL RAW | Zoom TV ᵁᴴᴰ", "PL| OGÓLNE HD/RAW")
         val rawGroup = channel("raw-group", "Zoom TV", "PL| OGÓLNE ᴿᴬᵂ").copy(quality = "4K")

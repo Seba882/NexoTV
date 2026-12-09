@@ -7,6 +7,14 @@ The former log is kept unchanged in `docs/tasks/WORK_STATE-history.md`. Do not a
 
 ## Current task
 
+2026-12-09. [Polish audio movie filter](T-107-polish-audio.md) adds a verified audio filter alongside the production country.
+
+2026-12-09. [XMLTV memory retry](T-108-xmltv-memory-retry.md) keeps the shortened guide available while allowing a delayed full retry when heap usage drops.
+
+The debug APK built with both changes, 912 JVM tests passed and all 99 behaviour markers matched. TV-device validation of the new filter and the XMLTV retry is pending.
+
+2026-12-09. [Large library benchmark and guide grouping](T-106-large-library-performance.md) compares the previous version with background grouping of the selected guide category for a 102,352-entry library. Physical Fire TV and Shield profiling remains open.
+
 2026-12-09. [Live TV default list and channel history](T-105-live-tv-default-and-history.md) adds a per-profile starting channel list and a recently watched channel list to Live TV.
 
 2026-12-09. [Stable movie rows while metadata loads](T-104-stable-movie-rows.md) addresses the missing cards visible in the recordings. Movies reads stored ratings and keeps available cards on screen during enrichment. The Shield exit is still undiagnosed.

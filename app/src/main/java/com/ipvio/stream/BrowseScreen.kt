@@ -64,8 +64,7 @@ class BrowseState(req0: BrowseReq) {
     internal var genreInit = false
     /** Source with several playlists: -1 = all, otherwise index into [PlaylistStore.sourceNames]. */
     var source by mutableIntStateOf(-1)
-    /** Only titles with the app language as audio or subtitles (from the language check, [LangScan]). */
-    var tracks by mutableStateOf(false)
+    internal var tracks by mutableStateOf(BrowseTracks.ALL)
     var focused by mutableIntStateOf(0)
     /** State of the genre detection with which it was sorted. New info re-sorts only on request (no reordering under the cursor). */
     var ver by mutableIntStateOf(Classifier.version)
@@ -77,8 +76,10 @@ class BrowseState(req0: BrowseReq) {
     internal var lastLangs: Pair<List<Item>, List<String>>? = null
 }
 
+internal enum class BrowseTracks { ALL, APP_LANGUAGE, POLISH_AUDIO }
+
 internal data class BrowseKey(val sort: Int, val minRi: Int, val year: String, val genre: String?, val country: String?, val ver: Int, val source: Int = -1, val lang: String? = null,
-    val tracks: Boolean = false, val scanVer: Int = 0, val notGenres: Set<String> = emptySet(), val bundleVod: Boolean = false,
+    val tracks: BrowseTracks = BrowseTracks.ALL, val scanVer: Int = 0, val notGenres: Set<String> = emptySet(), val bundleVod: Boolean = false,
     val yearRange: IntRange? = null)
 
 /** Choices for the filters (genres, countries, years) – from the titles of the list. */
@@ -159,14 +160,15 @@ private fun filterAndSort(items: List<Item>, k: BrowseKey, keep: ((Item) -> Bool
     val minR = RATING_VALUES[k.minRi]
     // Apply playlist and language filters before choosing a representative.
     val source = ofSource(items, k.source)
-    val matches = source.filter { i ->
-        if (keep != null && !keep(i)) return@filter false
+    val matches = source.filterIndexed { index, i ->
+        if ((index and 511) == 0) checkpoint()
+        if (keep != null && !keep(i)) return@filterIndexed false
         val m = MetaRepo.cached(i)
         val r = m?.score() ?: 0.0
         if (!(r >= minR) || ((k.year != "Alle" || k.yearRange != null) && !yearMatches(k.year, yearOf(i, m), k.yearRange)) ||
             (k.country != null && m?.countries?.contains(k.country) != true) ||
-            (k.lang != null && i.lang != k.lang)) return@filter false
-        if (k.genre == null && k.notGenres.isEmpty()) return@filter true
+            (k.lang != null && i.lang != k.lang)) return@filterIndexed false
+        if (k.genre == null && k.notGenres.isEmpty()) return@filterIndexed true
         val genres = m?.let(Genres::categoriesOf).orEmpty()
         // A title with no genre can pass exclusions, but cannot match an included genre.
         (k.genre == null || k.genre in genres) && (k.notGenres.isEmpty() || genres.none { it in k.notGenres })
@@ -246,12 +248,17 @@ var restoreIdx by remember { mutableIntStateOf(state.focused) }
         state.lastLangs?.takeIf { it.first === items }?.let { value = it.second; return@produceState }
         value = withContext(Dispatchers.Default) { BrowseLangPrefs.available(items) }.also { state.lastLangs = items to it }
     }
-        // Track languages (movies only): the app language as audio or subtitles, from the language check
     val uiLang = Lang.code()
+    val polishAudioLabel = Lang.tr("Polnischer Ton")
+    val hasTrackFilter = state.tracks != BrowseTracks.ALL
     val key = BrowseKey(state.sort, state.minRi, state.year, state.genre, state.country, ver, state.source, state.lang,
-        state.tracks, if (state.tracks) LangScan.version else 0, state.notGenres, General.bundleVod, state.yearRange)
+        state.tracks, if (hasTrackFilter) LangScan.version else 0, state.notGenres, General.bundleVod, state.yearRange)
     val listOrNull by produceState(state.lastList?.takeIf { state.lastKey == key }, req, key) {
-        val keep: ((Item) -> Boolean)? = if (key.tracks) { i -> LangScan.result(ctx, i)?.has(uiLang) == true } else null
+        val keep: ((Item) -> Boolean)? = when (key.tracks) {
+            BrowseTracks.ALL -> null
+            BrowseTracks.APP_LANGUAGE -> { i -> LangScan.result(ctx, i)?.has(uiLang) == true }
+            BrowseTracks.POLISH_AUDIO -> { i -> LangScan.result(ctx, i)?.hasAudio("pl") == true }
+        }
         value = withContext(VodBundle.worker) { filterAndSort(req.items, key, keep) { ensureActive() } }.also { state.lastKey = key; state.lastList = it }
     }
     val list = listOrNull.orEmpty()
@@ -261,7 +268,7 @@ var restoreIdx by remember { mutableIntStateOf(state.focused) }
     fun clearLanguage() { state.lang = null; BrowseLangPrefs.set(ctx, browseKind, null) }
     fun clearFilters() {
         state.minRi = 0; clearYear(); state.genre = null; state.country = null; clearLanguage()
-        state.source = -1; state.tracks = false; state.notGenres = emptySet(); state.sort = defaultSort(req.sort)
+        state.source = -1; state.tracks = BrowseTracks.ALL; state.notGenres = emptySet(); state.sort = defaultSort(req.sort)
     }
     val activeFilters = remember(key, facets, srcNames, uiLang, browseKind) {
         buildList<Pair<String, () -> Unit>> {
@@ -274,7 +281,10 @@ var restoreIdx by remember { mutableIntStateOf(state.focused) }
                 add((if (lang == LangTagLogic.UNKNOWN) Lang.tr("Ohne Kennung") else LangTagLogic.name(lang)) to { clearLanguage() })
             }
             srcNames.getOrNull(key.source)?.let { add(it to { state.source = -1 }) }
-            if (key.tracks) add(Lang.tr("Tonspuren") to { state.tracks = false })
+            if (hasTrackFilter) {
+                val label = if (key.tracks == BrowseTracks.POLISH_AUDIO) polishAudioLabel else Lang.tr("Tonspuren")
+                add(label to { state.tracks = BrowseTracks.ALL })
+            }
         }
     }
     fun closeYearRange() {
@@ -289,12 +299,14 @@ var restoreIdx by remember { mutableIntStateOf(state.focused) }
         state.yearRange = it
         closeYearRange()
     }
-    // The list with every other filter (sort, rating, year, genre, language tag …) but without the track filter: the
-    // language check works on exactly the titles shown, not on the whole section (which can be tens of thousands)
-    val untracked = key.copy(tracks = false, scanVer = 0)
-    val scanBase by produceState<List<Item>?>(null, req, untracked, state.tracks, listOrNull) {
-        value = if (!state.tracks) listOrNull else withContext(VodBundle.worker) { filterAndSort(req.items, untracked) { ensureActive() } }
+    // The Polish audio check includes every matching stream because bundled sources can carry different tracks.
+    val untracked = key.copy(tracks = BrowseTracks.ALL, scanVer = 0, bundleVod = key.bundleVod && key.tracks != BrowseTracks.POLISH_AUDIO)
+    val checkedCandidates by produceState<Pair<BrowseKey, List<Item>>?>(null, req, untracked, hasTrackFilter) {
+        value = if (hasTrackFilter) {
+            untracked to withContext(VodBundle.worker) { filterAndSort(req.items, untracked) { ensureActive() } }
+        } else null
     }
+    val scanBase = if (hasTrackFilter) checkedCandidates?.takeIf { it.first == untracked }?.second else listOrNull
 
     LaunchedEffect(ready) {
         if (!ready) return@LaunchedEffect
@@ -394,7 +406,7 @@ var restoreIdx by remember { mutableIntStateOf(state.focused) }
                     if (countries.isNotEmpty()) item {
                         val co = listOf("Alle") + countries.map { it.second }
                         val idx = countries.indexOfFirst { it.first == state.country } + 1
-                        DropdownPill("Land", countries.firstOrNull { it.first == state.country }?.second ?: "Alle", co, idx, active = state.country != null, icon = FIcon.Country) {
+                        DropdownPill("Land", countries.firstOrNull { it.first == state.country }?.second ?: "Land", co, idx, active = state.country != null, icon = FIcon.Country) {
                             state.country = if (it == 0) null else countries[it - 1].first
                         }
                     }
@@ -407,24 +419,34 @@ var restoreIdx by remember { mutableIntStateOf(state.focused) }
                             BrowseLangPrefs.set(ctx, browseKind, state.lang)
                         }
                     }
-                    // Audio / subtitle languages read from the files (movies): filter by the app language, or start the check
                     if (browseKind == Kind.MOVIE) item {
                         val langName = I18nCore.NATIVE.getOrElse(I18nCore.CODES.indexOf(uiLang)) { uiLang }
                         val base = scanBase.orEmpty()
-                        val checked = remember(base, LangScan.version) { LangScan.checked(ctx, base) }
+                        val running = LangScan.running
+                        val scanVersion = if (running) 0 else LangScan.version
+                        val checked by produceState(0, base, running, scanVersion) {
+                            if (!running) value = withContext(Dispatchers.IO) { LangScan.checked(ctx, base) }
+                        }
                         // While a check runs, the same entry stops it
-                        val check = if (LangScan.running) Lang.tr("Prüfung anhalten")
-                            else Lang.tr("Sprachen prüfen") + " (" + checked + "/" + base.size + ")"
-                        val to = listOf(Lang.tr("Alle"), langName + ": " + Lang.tr("Ton oder Untertitel"), check)
-                        val value = if (LangScan.running) Lang.tr("Sprachen werden geprüft") + " " + LangScan.done + "/" + LangScan.total
-                            else to[if (state.tracks) 1 else 0]
-                        DropdownPill("Tonspuren", value, to, if (state.tracks) 1 else 0, active = state.tracks || LangScan.running, icon = FIcon.Language) {
-                            when (it) {
-                                0 -> state.tracks = false
-                                1 -> state.tracks = true
-                                else -> when {
-                                    LangScan.running -> LangScan.stop()
-                                    scanBase != null -> { LangScan.start(ctx, base); state.tracks = true }
+                        val check = when {
+                            running -> Lang.tr("Prüfung anhalten")
+                            scanBase == null -> Lang.tr("Wird geladen …")
+                            else -> Lang.tr("Sprachen prüfen") + " (" + checked + "/" + base.size + ")"
+                        }
+                        val options = listOf(Lang.tr("Alle"), langName + ": " + Lang.tr("Ton oder Untertitel"), polishAudioLabel, check)
+                        val selected = state.tracks.ordinal
+                        val value = when {
+                            running -> Lang.tr("Sprachen werden geprüft") + " " + LangScan.done + "/" + LangScan.total
+                            !hasTrackFilter -> Lang.tr("Tonspuren")
+                            else -> options[selected]
+                        }
+                        DropdownPill("Tonspuren", value, options, selected, active = hasTrackFilter || running, icon = FIcon.Language) {
+                            when {
+                                it < BrowseTracks.entries.size -> state.tracks = BrowseTracks.entries[it]
+                                running -> LangScan.stop()
+                                scanBase != null -> {
+                                    LangScan.start(ctx, base)
+                                    if (!hasTrackFilter) state.tracks = BrowseTracks.APP_LANGUAGE
                                 }
                             }
                         }
