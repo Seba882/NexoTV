@@ -158,12 +158,17 @@ object Xmltv {
         val cacheDir = c.cacheDir
         val id = ++request
         job?.cancel()
+        // The import and its delayed retry can outlive a VOD refresh. Capture only channels.
+        val liveItems = when {
+            all.isEmpty() -> emptyList()
+            items.all { it.kind == Kind.LIVE } -> items
+            else -> items.filter { it.kind == Kind.LIVE }
+        }
         job = scope.launch {
             if (all.isEmpty()) {
                 update(id, "Keine EPG-Adresse gefunden", Published())
                 return@launch
             }
-            val liveItems = items.filter { it.kind == Kind.LIVE }
             if (liveItems.isEmpty()) {
                 update(id, "Playlist enthält keine Sender-IDs (tvg-id)", Published())
                 return@launch

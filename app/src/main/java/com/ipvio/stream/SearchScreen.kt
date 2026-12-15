@@ -61,14 +61,27 @@ import kotlinx.coroutines.withTimeoutOrNull
 private const val S_SORT_AZ = 6
 private const val S_SORT_PLAYLIST = 8
 
-/** Index of the current list – is kept when leaving and coming back. */
+/** A large index belongs to the open search screen. Small indexes may be reused across visits. */
 internal object SearchCache {
-    private var idx: SearchIndex? = null
-    @Synchronized fun get(all: List<Item>): SearchIndex? = idx?.takeIf { it.all === all }
-    @Synchronized fun build(all: List<Item>): SearchIndex = get(all) ?: SearchIndex(all).also { idx = it }
+    private class Entries {
+        val index = LastResults<SearchIndex>()
+        val suggestions = LastResults<WordSuggest>()
+    }
 
-    private var sug: Pair<List<Item>, WordSuggest>? = null
-    @Synchronized fun suggest(all: List<Item>): WordSuggest = sug?.takeIf { it.first === all }?.second ?: WordSuggest(all).also { sug = all to it }
+    @Volatile private var entries = Entries()
+
+    fun get(all: List<Item>): SearchIndex? = entries.index.peek(all)
+
+    fun build(all: List<Item>): SearchIndex =
+        if (StartupLogic.cacheCatalogueIndexes(all.size)) entries.index.get(all) { SearchIndex(all) }
+        else SearchIndex(all)
+
+    fun suggest(all: List<Item>): WordSuggest =
+        if (StartupLogic.cacheCatalogueIndexes(all.size)) entries.suggestions.get(all) { WordSuggest(all) }
+        else WordSuggest(all)
+
+    // In-flight builders may finish against the detached entries without repopulating the cache.
+    fun clear() { entries = Entries() }
 }
 
 /**

@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Large libraries build the search index on demand. Programme guide imports retain only live channels during a catalogue refresh.
+- The trailer preview releases its WebView after a short idle period or an Android low-memory warning. Rapid switches reuse the player.
 - Automatic TV genres reuse matches for channels that share a provider category.
 - TV devices can opt into opening NexoTV after a standby wake. Full Android startup has its own setting.
 - An Android ANR report includes available NexoTV source locations from the main thread.

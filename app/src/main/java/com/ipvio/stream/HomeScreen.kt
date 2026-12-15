@@ -71,7 +71,9 @@ private object HomeReturn {
  */
 private object HomeLookCache {
     class Tiles(val topM: List<Item>, val topS: List<Item>, val favs: Int, val watch: Int, val images: Map<Int, String>)
-    class Because(val srcIds: List<String>, val byId: Map<String, Item>, val row: Pair<Item, List<Item>>?)
+    class Because(val srcIds: List<String>, byId: Map<String, Item>, val row: Pair<Item, List<Item>>?) {
+        val catalogue = java.lang.ref.WeakReference(byId)
+    }
     @Volatile var tiles: Tiles? = null
     @Volatile var because: Because? = null
 }
@@ -203,6 +205,8 @@ private object AreaCache {
 internal fun clearMovieAreaCache() {
     AreaCache.clear()
     HomeCache.clear()
+    HomeLookCache.because = null
+    HomeLookCache.tiles = null
 }
 
 private class DisplayCatalogue(val data: HomeData, val movieShelves: MovieShelfCache?)
@@ -420,7 +424,7 @@ fun HomeScreen(
     // The titles of all sources are merged; the row is named after the most recent source that has matches.
     val becauseSrcs = if (tab == 0 && HomeLayout.shown("because")) histHome.filter { it.kind != Kind.LIVE }.take(BecauseLogic.SOURCES) else emptyList()
     val becauseIds = becauseSrcs.map { it.id }
-    val becauseHit = HomeLookCache.because?.takeIf { it.srcIds == becauseIds && it.byId === byId }
+    val becauseHit = HomeLookCache.because?.takeIf { it.srcIds == becauseIds && it.catalogue.get() === byId }
     val becauseKey = remember(byId) { Any() }
     val because by produceState(becauseHit?.row, becauseIds, becauseKey) {
         if (becauseHit != null) { value = becauseHit.row; return@produceState }

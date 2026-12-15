@@ -2,6 +2,8 @@ package com.ipvio.stream
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
@@ -74,6 +76,8 @@ internal class TrailerPreviewHost {
     private var active: TrailerLogic.PreviewPage? = null
     private var onRendererGone: (() -> Unit)? = null
     private var sequence = 0L
+    private val handler = Handler(Looper.getMainLooper())
+    private val releaseIdle = Runnable { releaseIfIdle() }
 
     fun newPage() = TrailerLogic.PreviewPage(++sequence)
 
@@ -81,6 +85,7 @@ internal class TrailerPreviewHost {
         content: FrameLayout, lp: FrameLayout.LayoutParams, page: TrailerLogic.PreviewPage,
         way: TrailerLogic.Attempt, onUnavailable: () -> Unit, onMessage: (String) -> Unit,
     ) {
+        handler.removeCallbacks(releaseIdle)
         val w = view ?: WebView(content.context).apply {
             isFocusable = false
             isFocusableInTouchMode = false
@@ -143,16 +148,25 @@ internal class TrailerPreviewHost {
             webChromeClient = null
             visibility = View.INVISIBLE
             // A blank navigation unloads both an HTML video and a cross-origin YouTube iframe, including their audio.
+            stopLoading()
             loadUrl("about:blank")
             onPause()
         }
+        handler.postDelayed(releaseIdle, TrailerLogic.BROWSE_DELAY_MS + 1_000L)
     }
 
     fun releaseIfIdle() {
         if (active == null) release()
     }
 
+    fun releaseUnderPressure() {
+        val notify = onRendererGone
+        release()
+        notify?.invoke()
+    }
+
     fun release() {
+        handler.removeCallbacks(releaseIdle)
         active?.let { TrailerHole.update(it, null) }
         active = null
         onRendererGone = null

@@ -145,15 +145,18 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_RUNNING_LOW) trailerPreviews.releaseIfIdle()
-        // UI_HIDDEN says the activity stopped being visible. The other pressure notifications can evict catalogue caches.
-        if (level >= TRIM_MEMORY_RUNNING_LOW && level != TRIM_MEMORY_UI_HIDDEN) Mem.trim(this)
+        if (level == TRIM_MEMORY_UI_HIDDEN) {
+            trailerPreviews.releaseIfIdle()
+        } else if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            trailerPreviews.releaseUnderPressure()
+            Mem.trim(this)
+        }
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onLowMemory() {
         super.onLowMemory()
-        trailerPreviews.releaseIfIdle()
+        trailerPreviews.releaseUnderPressure()
         Mem.trim(this)
     }
 }
@@ -287,7 +290,7 @@ private fun AppContent() {
     LaunchedEffect(searchList) {
         // T-070: "Weak device" builds the index only when the search opens (saves memory); low memory in "Automatic": later
         val perf = DevicePerf.profile
-        if (perf.searchOnDemand) return@LaunchedEffect
+        if (perf.searchOnDemand || !StartupLogic.cacheCatalogueIndexes(searchList.size)) return@LaunchedEffect
         delay(perf.searchDelayMs)   // T-069: the home rows and the first scrolling get the CPU first
         withContext(Dispatchers.Default) { runCatching { SearchCache.build(PrivateCats.visible(searchList)) } }
     }
@@ -351,7 +354,7 @@ private fun AppContent() {
     // T-069c: then the movie source index for Play is built for the new list in the background.
     LaunchedEffect(all) {
         ScreenCaches.clear()
-        if (all.isEmpty()) return@LaunchedEffect
+        if (!StartupLogic.cacheCatalogueIndexes(all.size)) return@LaunchedEffect
         delay(StartupLogic.SOURCES_INDEX_DELAY_MS)
         // Leave the catalogue heap to the initial screen if several playlists are loaded or memory is tight.
         if (DevicePerf.profile.searchOnDemand || PlaylistStore.sourceNames.size > 1 || Mem.heapTight(0.55)) return@LaunchedEffect

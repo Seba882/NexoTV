@@ -91,6 +91,7 @@ object Mem {
  */
 object ScreenCaches {
     fun clear() {
+        SearchCache.clear()
         LiveListCache.clear()
         ChannelOverlayCache.clear()
         CatFolderCache.v.clear()
