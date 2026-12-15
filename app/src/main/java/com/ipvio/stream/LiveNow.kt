@@ -84,10 +84,12 @@ fun LiveBackdrop(ch: Item?, modifier: Modifier = Modifier) {
         // the draw calls directly (no extra buffer). Timing and easing are the same as before.
         val layers = remember { mutableStateListOf<BackdropFade>().apply { if (ch != null) add(BackdropFade(ch, Animatable(1f))) } }
         LaunchedEffect(ch) {
-            if (ch == layers.lastOrNull()?.item && ch != null) return@LaunchedEffect
             if (ch == null && layers.isEmpty()) return@LaunchedEffect
-            val fresh = ch?.let { BackdropFade(it, Animatable(0f)) }
-            if (fresh != null) layers.add(fresh)
+            // An interrupted transition leaves layers mid-fade. Keep only the strongest outgoing backdrop.
+            val outgoing = layers.filter { it.item != ch }.maxByOrNull { it.alpha.value }
+            val fresh = ch?.let { target -> layers.firstOrNull { it.item == target } ?: BackdropFade(target, Animatable(0f)) }
+            layers.removeAll { it !== outgoing && it !== fresh }
+            if (fresh != null && fresh !in layers) layers.add(fresh)
             val spec = tween<Float>(if (Look.motion == 0) 0 else 700)
             coroutineScope {
                 for (l in layers.toList()) launch { l.alpha.animateTo(if (l === fresh) 1f else 0f, spec) }

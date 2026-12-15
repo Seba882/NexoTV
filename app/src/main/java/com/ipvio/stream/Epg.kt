@@ -238,7 +238,7 @@ object Xmltv {
             if (!importSchedule(retry = false)) return@launch
             repeat(RETRY_MEMORY_CHECKS) {
                 delay(RETRY_INTERVAL_MS)
-                if (!Mem.heapTight(RETRY_HEAP_LIMIT)) {
+                if (!AppNav.playing && !LiveHold.active() && !Mem.heapTight(RETRY_HEAP_LIMIT)) {
                     importSchedule(retry = true)
                     return@launch
                 }

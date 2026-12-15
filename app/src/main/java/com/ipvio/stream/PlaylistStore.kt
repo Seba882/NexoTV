@@ -199,7 +199,7 @@ object PlaylistStore {
         private set
     /** Notice when a further playlist could not be loaded. */
     var extraError by mutableStateOf<String?>(null)
-    private class Extra(val items: List<Item>, val epg: List<String>, val order: Map<String, Int>)
+    private data class Extra(val items: List<Item>, val epg: List<String>, val order: Map<String, Int>)
     private val extras = LinkedHashMap<String, Extra>()
     @Volatile private var primaryItems: List<Item> = emptyList()
     @Volatile private var primaryUrl: String? = null
@@ -1727,9 +1727,13 @@ object PlaylistStore {
                 extraError = nameOf(url) + ": " + MSG_TOO_BIG
                 null
             }
-            if (r != null) { extras[url] = r; changed = true }
+            if (r != null && r != extras[url]) {
+                extras[url] = r
+                changed = true
+            }
         }
         if (changed || extras.keys.any { it !in urls }) rebuild(c)
+        else if (network) restartCatchup(c)
     }
 
     private suspend fun loadExtra(c: Context, u: String, network: Boolean): Extra? {

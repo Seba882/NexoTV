@@ -205,6 +205,8 @@ internal fun clearMovieAreaCache() {
     HomeCache.clear()
 }
 
+private class DisplayCatalogue(val data: HomeData, val movieShelves: MovieShelfCache?)
+
 /** Last result: when returning to the home screen (e.g. from the detail page) nothing has to be recomputed. */
 private object HomeCache {
     data class BaseKey(val order: Map<String, Int>, val noAdult: Boolean, val privateVersion: Int)
@@ -292,7 +294,7 @@ fun HomeScreen(
         val baseKey = HomeCache.BaseKey(order, noAdult, privateVersion)
         cachedMovieWork(HomeCache.base, all, baseKey) { checkpoint -> buildHomeBase(all, order, noAdult, checkpoint) }
     }
-    val movieShelves = if (base != null && tab in 0..1) {
+    val freshShelves = if (base != null && showCatalogueRows) {
         HomeCache.movieShelves.get(allRaw, MovieShelfCache.Selection(areaK, noAdult, privateVersion, Profiles.active))
     } else null
     val metadataVersion = ver
@@ -307,13 +309,13 @@ fun HomeScreen(
     // Cold Movies entry: publish the first visible provider shelf before the full-library ranks and counts
     // occupy the single catalogue worker. Once primed, normal metadata refreshes preserve the current rows.
     var primed by remember(tab, base) { mutableStateOf(previous != null) }
-    val firstShelfReady = if (!primed && tab == 1 && base != null && movieShelves != null) {
+    val firstShelfReady = if (!primed && tab == 1 && base != null && freshShelves != null) {
         val first = remember(base, catVer, ignVer) {
             orderedGroups(base.rowMovieP, false, CatOrder.MOVIE, Kind.MOVIE).entries.firstOrNull()
         }
-        val ready = first == null || bundledMovieCards(first.value, preferFirst = first.key == CAT_RECENT || first.key == CAT_WATCH, cache = movieShelves.groups,
+        val ready = first == null || bundledMovieCards(first.value, preferFirst = first.key == CAT_RECENT || first.key == CAT_WATCH, cache = freshShelves.groups,
             limit = HOME_ROW_CARD_LIMIT, group = MovieShelfCache.Group(first.key, false, metadataVersion),
-            visibleProviderGroups = movieShelves.visibleProviderGroups).isNotEmpty()
+            visibleProviderGroups = freshShelves.visibleProviderGroups).isNotEmpty()
         if (ready) SideEffect { primed = true }
         ready
     } else true
@@ -325,8 +327,24 @@ fun HomeScreen(
             buildHome(base, metadataKey, checkpoint)
         } ?: previous
     }
-    val computing = !tv && base == null && all.isNotEmpty()
-    val catalogue = enriched ?: base ?: EMPTY_HOME
+    // Keep the last rendered rows while a refresh builds the replacement catalogue for the same selection.
+    val retained = remember(
+        Profiles.active, PlaylistStore.active, PlaylistStore.shownUrls(ctx), PlaylistMode.version, areaK,
+        LangFilter.version, Parental.version, noAdult, privateVersion, IgnoredGroups.version,
+        DeadLinks.hide, if (DeadLinks.hide) DeadLinks.version else 0, wantIpvio, metadataKey.bundle, metadataKey.tags, Mem.trimTick,
+    ) { arrayOfNulls<DisplayCatalogue>(1) }
+    val previousDisplay = retained[0]?.takeIf { showCatalogueRows && (all.isNotEmpty() || loadingScope) }
+    val previousCatalogue = previousDisplay?.data
+    val catalogue = enriched ?: previousCatalogue ?: base ?: EMPTY_HOME
+    // Prepared movie shelves belong to the displayed playlist, even while another one is being built.
+    val movieShelves = if (enriched == null && previousDisplay != null) previousDisplay.movieShelves else freshShelves
+    if (showCatalogueRows) SideEffect {
+        if (catalogue === EMPTY_HOME) retained[0] = null
+        else if (retained[0]?.data !== catalogue || retained[0]?.movieShelves !== movieShelves) {
+            retained[0] = DisplayCatalogue(catalogue, movieShelves)
+        }
+    }
+    val computing = !tv && base == null && all.isNotEmpty() && previousCatalogue == null
     val live = if (tv) liveChannels else catalogue.live
     val movies = catalogue.movies
     val series = catalogue.series
@@ -362,7 +380,7 @@ fun HomeScreen(
     val bundleMovies = General.bundleVod
     val recentMovies = rowMovies
     val showMovieRows = tab == 0 || tab == 1
-    val movieSummary = if (!showMovieRows || movies.isEmpty() || movieShelves == null || !firstShelfReady) null else {
+    val movieSummary = if (!showMovieRows || movies.isEmpty() || movieShelves == null || (!firstShelfReady && previousCatalogue == null)) null else {
         val options = Triple(bundleMovies, General.ownTags, metadataVersion to MetaRepo.matchRevision)
         val displayOptions = bundleMovies to General.ownTags
         cachedMovieWork(movieShelves.recent, movieShelves, options) { checkpoint ->
@@ -441,7 +459,6 @@ fun HomeScreen(
 
     // Header (search, reminders, profile) and quick access as in the design
     var picker by remember { mutableStateOf(false) }
-    val ready = remember { mutableStateListOf<Item>() }
     // Also use the sizes of movies/series as a key: if the computed home screen arrives only after the list (and without trend titles,
     // i.e. the same empty trend list), the selection stayed empty and the big picture was missing.
     val candidates = if (!showCatalogueRows || (tab == 0 && !HomeLayout.shown("hero"))) emptyList()
@@ -452,6 +469,37 @@ fun HomeScreen(
             else -> (trendItems.take(8) + newMovies.take(25) + rowSeries.takeLast(15).reversed())
         }.distinctBy { it.id }
         if (bundleMovies) VodBundle.bundle(candidates).list else candidates
+    }
+    val heroEnabled = when (tab) {
+        0 -> HomeLayout.shown("hero") && (movies.isNotEmpty() || series.isNotEmpty())
+        1 -> movies.isNotEmpty()
+        2 -> series.isNotEmpty()
+        else -> false
+    }
+    val ready = key(retained, tab, heroEnabled) {
+        var display by remember { mutableStateOf<List<Item>>(emptyList()) }
+        LaunchedEffect(hidden, candidates) {
+            if (hidden || !heroEnabled || candidates.isEmpty()) return@LaunchedEffect
+            val ids = candidates.map { it.id }
+            val hit = HeroCache.byTab[tab]
+            if (hit?.first == ids) {
+                display = hit.second
+                return@LaunchedEffect
+            }
+
+            val found = ArrayList<Item>(6)
+            for (candidate in candidates) {
+                val metadata = MetaRepo.basic(ctx, candidate) ?: MetaRepo.providerMeta(ctx, candidate)
+                if (metadata?.backdrop != null) {
+                    found.add(candidate)
+                    if (display.isEmpty()) display = listOf(candidate)
+                    if (found.size == 6) break
+                }
+            }
+            display = found.toList()
+            HeroCache.byTab[tab] = ids to display
+        }
+        display
     }
     // Movies/series: tabs at the top next to the search (instead of the big buttons under the picture)
     val isVod = tab == 1 || tab == 2
@@ -586,24 +634,6 @@ fun HomeScreen(
     )
     DisposableEffect(Unit) { onDispose { HomeReturn.returning = true } }
 
-    LaunchedEffect(candidates) {
-        // Switching between Home / Movies / Series: the big picture of this area is taken over at once instead of
-        // vanishing and being looked up title by title again
-        val ids = candidates.map { it.id }
-        val hit = HeroCache.byTab[tab]
-        if (hit != null && hit.first == ids) {
-            if (ready.toList() != hit.second) { ready.clear(); ready.addAll(hit.second) }
-            return@LaunchedEffect
-        }
-        ready.clear()
-        for (c in candidates) {
-            // Without a TMDB key the info comes straight from the provider (Xtream); before, the slideshow stayed empty then
-            val m = MetaRepo.basic(ctx, c) ?: MetaRepo.providerMeta(ctx, c)
-            if (m?.backdrop != null) ready.add(c)
-            if (ready.size >= 6) break
-        }
-        HeroCache.byTab[tab] = ids to ready.toList()
-    }
     // Switched here from another screen via the sidebar (e.g. search): focus the content
     // T-069b: composed while hidden under a page (e.g. back from the player to a detail page): the focus steps below run
     // when the screen is shown, never while it is hidden (they would take the focus away from the page on top)
@@ -788,8 +818,8 @@ fun HomeScreen(
                 PlaylistStore.loading && all.isEmpty() && PlaylistStore.heavy && (!keepSettings || PlaylistStore.langAsk != null) -> PlaylistLoadingOverlay()
                 // The settings page stays mounted while the list is empty or being rebuilt (e.g. after a playlist mode switch):
                 // replacing it would drop the focus, and the next OK press could land on "Add playlist"
-                !keepSettings && ((PlaylistStore.loading && all.isEmpty()) || loadingScope || computing) -> SkeletonHome()
-                !keepSettings && all.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                !keepSettings && previousCatalogue == null && ((PlaylistStore.loading && all.isEmpty()) || loadingScope || computing) -> SkeletonHome()
+                !keepSettings && all.isEmpty() && previousCatalogue == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         BrandMark(Modifier.size(72.dp))
                         val err = PlaylistStore.error

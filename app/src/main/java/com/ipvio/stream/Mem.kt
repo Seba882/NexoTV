@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.media3.exoplayer.DefaultLoadControl
 import coil.Coil
+import java.io.InputStream
 
 /**
  * Adaptation to the device's working memory. Many TV boxes and sticks have only 1 GB RAM:
@@ -110,24 +111,6 @@ object CrashLog {
     fun install(ctx: Context) {
         if (!installed.compareAndSet(false, true)) return
         val app = ctx.applicationContext
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Thread({
-                systemExit = runCatching {
-                    val am = app.getSystemService(ActivityManager::class.java)
-                    am?.getHistoricalProcessExitReasons(app.packageName, 0, 8)?.asSequence()
-                        ?.filter { it.processName == app.packageName }
-                        ?.mapNotNull {
-                            val reason = when (it.reason) {
-                                ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
-                                ApplicationExitInfo.REASON_ANR -> "ANR"
-                                ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
-                                else -> return@mapNotNull null
-                            }
-                            "Android: $reason" to it.timestamp
-                        }?.maxByOrNull { it.second }
-                }.getOrNull()
-            }, "app-exit-reason").start()
-        }
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             runCatching {
@@ -140,12 +123,75 @@ object CrashLog {
             }
             prev?.uncaughtException(t, e)
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Thread({ readSystemExit(app) }, "app-exit-reason").start()
+        }
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
+    private fun readSystemExit(app: Context) {
+        val exit = runCatching {
+            val manager = app.getSystemService(ActivityManager::class.java)
+            manager?.getHistoricalProcessExitReasons(app.packageName, 0, 16)?.asSequence()
+                ?.filter { it.processName == app.packageName }
+                ?.mapNotNull { info ->
+                    val label = exitLabel(info.reason, info.status, info.pss, info.rss) ?: return@mapNotNull null
+                    label to info
+                }?.maxByOrNull { it.second.timestamp }?.let { (label, info) ->
+                    val frames = if (info.reason == ApplicationExitInfo.REASON_ANR) {
+                        runCatching { info.traceInputStream?.use(::anrMainFrames) }.getOrNull().orEmpty()
+                    } else emptyList()
+                    val message = if (frames.isEmpty()) label else "$label · ${frames.joinToString(" < ")}"
+                    message to info.timestamp
+                }
+        }.getOrNull()
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot { systemExit = exit }
+    }
+
+    private val appFrame = Regex("""\s*at com\.ipvio\.stream\.[\w.$]+\(([A-Za-z0-9_$]+\.(?:kt|java):[0-9]+)\)\s*""")
+
+    /** Read a bounded prefix of the system's trace. Only source locations in our main thread enter the report. */
+    internal fun anrMainFrames(trace: InputStream): List<String> {
+        val excerpt = ByteArray(64 * 1024)
+        var size = 0
+        while (size < excerpt.size) {
+            val count = trace.read(excerpt, size, excerpt.size - size)
+            if (count <= 0) break
+            size += count
+        }
+        return String(excerpt, 0, size, Charsets.UTF_8).lineSequence()
+            .dropWhile { !it.trimStart().startsWith("\"main\" ") }
+            .drop(1)
+            .takeWhile { !it.trimStart().startsWith('"') && !it.startsWith("-----") }
+            .mapNotNull { appFrame.matchEntire(it)?.groupValues?.get(1) }
+            .take(4)
+            .toList()
+    }
+
+    internal fun exitLabel(reason: Int, status: Int, pssKb: Long, rssKb: Long): String? {
+        val name = when (reason) {
+            ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
+            ApplicationExitInfo.REASON_ANR -> "ANR"
+            ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
+            ApplicationExitInfo.REASON_CRASH -> "CRASH"
+            ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "INITIALIZATION_FAILURE"
+            ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "EXCESSIVE_RESOURCE_USAGE"
+            ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED" + if (status > 0) " ($status)" else ""
+            else -> return null
+        }
+        return buildString {
+            append("Android: ").append(name)
+            if (pssKb > 0) append(" · PSS ").append(pssKb / 1024).append(" MiB")
+            if (rssKb > 0) append(" · RSS ").append(rssKb / 1024).append(" MiB")
+        }
     }
 
     fun last(ctx: Context): Pair<String, Long>? {
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val crash = sp.getString("last", null)?.let { it to sp.getLong("at", 0L) }
         val exit = systemExit
-        return if (exit != null && exit.second > (crash?.second ?: 0L)) exit else crash
+        if (exit == null || exit.second <= (crash?.second ?: 0L)) return crash
+        val isManagedCrash = exit.first.substringBefore(" · ") == "Android: CRASH"
+        return if (isManagedCrash && crash != null && exit.second - crash.second < 5_000) crash else exit
     }
 }

@@ -7,6 +7,12 @@ The former log is kept unchanged in `docs/tasks/WORK_STATE-history.md`. Do not a
 
 ## Current task
 
+2026-12-15. [Large catalogue stress and live genre performance](T-111-large-catalogue-stress.md) checks changed movie data across an actual refresh and less repeated genre matching for large TV lists.
+
+2026-12-15. [TV standby wake and ANR diagnostics](T-110-tv-wake-and-anr.md) separates a full Android startup from standby wake and includes safe source locations in available ANR reports.
+
+2026-12-15. [Shield catalogue refresh and channel navigation](T-109-shield-stability.md) keeps visible movie rows during refresh, reduces work while browsing channel lists and reports more system exit reasons.
+
 2026-12-09. [Polish audio movie filter](T-107-polish-audio.md) adds a verified audio filter alongside the production country.
 
 2026-12-09. [XMLTV memory retry](T-108-xmltv-memory-retry.md) keeps the shortened guide available while allowing a delayed full retry when heap usage drops.

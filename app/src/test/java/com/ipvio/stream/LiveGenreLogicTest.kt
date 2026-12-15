@@ -23,4 +23,24 @@ class LiveGenreLogicTest {
     fun noGenres_isEmpty() {
         assertEquals(emptyList<String>(), LiveGenreLogic.visible(emptyList(), emptyList(), true))
     }
+
+    @Test
+    fun splitPreservesGenreAndChannelOrderWithSharedProviderGroups() {
+        val channels = listOf(
+            Item("1", Kind.LIVE, "Stopklatka HD", null, "u1", null, "General"),
+            Item("2", Kind.LIVE, "News and Cinema", null, "u2", null, "General"),
+            Item("3", Kind.LIVE, "Station 3", null, "u3", null, "Documentaries and Music"),
+            Item("4", Kind.LIVE, "Station 4", null, "u4", null, "Documentaries and Music"),
+            Item("5", Kind.LIVE, "Premier League", null, "u5", null, "Sport"),
+            Item("6", Kind.LIVE, "Unknown 6", null, "u6", null, "Fixture"),
+        )
+        val expected = LiveGenre.ALL.mapNotNull { genre ->
+            val matches = channels.filter { LiveGenre.matches(genre, it) }
+            matches.takeIf { it.isNotEmpty() }?.let { genre.key to it }
+        }.toMap()
+        val grouped = LiveGenre.split(channels)
+        assertEquals(expected.keys.toList(), grouped.keys.toList())
+        assertEquals(expected, grouped)
+        assertEquals(listOf(channels.last()), LiveGenre.listed(channels, auto = true)[LiveGenre.OTHER.key])
+    }
 }

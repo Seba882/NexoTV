@@ -57,18 +57,35 @@ object LiveGenre {
         synchronized(this) { last.firstOrNull { it.first === live }?.let { return it.second } }
         val r = compute(live)
         // Three results: a filtered source in Live TV no longer evicts the prepared result of all channels
-        synchronized(this) { last.add(0, live to r); while (last.size > 3) last.removeAt(last.size - 1) }
-        return r
+        return synchronized(this) {
+            last.firstOrNull { it.first === live }?.second ?: r.also {
+                last.add(0, live to it)
+                if (last.size > 3) last.removeAt(last.lastIndex)
+            }
+        }
     }
 
     private val last = ArrayList<Pair<List<Item>, LinkedHashMap<String, List<Item>>>>()
 
     private fun compute(live: List<Item>): LinkedHashMap<String, List<Item>> {
-        val out = LinkedHashMap<String, List<Item>>()
-        for (g in ALL) {
-            val l = live.filter { matches(g, it) }
-            if (l.isNotEmpty()) out[g.key] = l
+        val genreRows = ALL.associate { it.key to ArrayList<Item>() }
+        val genresByGroup = HashMap<String, Set<String>>()
+        for (item in live) {
+            val known = PlChannelGenres.of(item)
+            if (known != null) {
+                genreRows.getValue(known).add(item)
+                continue
+            }
+
+            val groupGenres = genresByGroup.getOrPut(item.group) {
+                ALL.filter { it.re?.containsMatchIn(item.group) == true }.mapTo(HashSet()) { it.key }
+            }
+            for (genre in ALL) {
+                val matches = genre.re?.let { genre.key in groupGenres || it.containsMatchIn(item.title) }
+                    ?: SportLogic.isSportChannel(item)
+                if (matches) genreRows.getValue(genre.key).add(item)
+            }
         }
-        return out
+        return LinkedHashMap(genreRows.filterValues { it.isNotEmpty() })
     }
 }

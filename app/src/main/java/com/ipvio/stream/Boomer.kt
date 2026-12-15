@@ -467,17 +467,17 @@ internal fun BoomerPage(ctx: Context, onExit: () -> Unit) {
             Hint("Eine ganz einfache Oberfläche für Eltern und Großeltern: große Kacheln mit Bild, kein Menü, keine Suche, keine Einstellungen. Du stellst hier alles ein, die Person davor muss nur noch auswählen.")
             // No switch: once the mode runs, this page is no longer reachable (only via the hidden exit with PIN)
             var tick by remember { mutableIntStateOf(0) }
-            val granted = remember(tick) { canStartFromBoot(ctx) }
+            val granted = remember(tick) { hasBackgroundStartPermission(ctx) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 IconLabel(
                     if (granted) AIcon.Check else AIcon.Warning,
-                    if (granted) "Automatischer Start nach dem Einschalten: bereit" else "Automatischer Start: Berechtigung „Über anderen Apps einblenden“ fehlt",
+                    if (granted) "Berechtigung erteilt" else "Automatischer Start: Berechtigung „Über anderen Apps einblenden“ fehlt",
                     if (granted) Accent2 else Color(0xFFFFB454), 15.sp, iconSize = 16.dp, maxLines = 2
                 )
                 if (!granted) SmallPill("Einstellung öffnen") { openOverlaySettings(ctx) }
                 SmallPill("Prüfen", Modifier.focusRequester(firstReq)) { tick++; reportOverlayState(ctx) }
             }
-            Hint("Im Boomer Mode öffnet sich NexoTV von selbst, sobald der Fernseher oder die Box eingeschaltet wird. Manche Geräte (z. B. einzelne Fire-TV-Modelle) blockieren das trotzdem.")
+            Hint("Zum Testen wähle „Neu starten“ in den Geräteeinstellungen.")
 
             SectionTitle("Was der Bildschirm zeigt")
             BlockLayoutPage(
@@ -523,7 +523,7 @@ internal fun BoomerPage(ctx: Context, onExit: () -> Unit) {
             SectionTitle("Starten")
             PillButton("Boomer Mode jetzt starten", light = true) {
                 Boomer.setEnabled(ctx, true)
-                if (!canStartFromBoot(ctx)) openOverlaySettings(ctx)
+                if (!hasBackgroundStartPermission(ctx)) openOverlaySettings(ctx)
             }
             Hint("Die App wechselt sofort zur einfachen Oberfläche. Stelle vorher alles ein. Zurück zur normalen App: Zurück-Taste 10 Sekunden halten, dann PIN.")
         }
