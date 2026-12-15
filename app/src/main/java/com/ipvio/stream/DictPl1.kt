@@ -328,6 +328,11 @@ PIN festlegen¦Ustaw PIN
 PIN entfernen¦Usuń PIN
 Mit einer PIN lässt sich der Schutz nur nach Eingabe der PIN ändern. Die Erkennung arbeitet mit Stichwörtern in Kategorie- und Titelnamen und ist kein vollständiger Filter. Beim Zurücksetzen aller Einstellungen bleibt die PIN erhalten.¦Z kodem PIN ochronę można zmienić dopiero po jego wpisaniu. Wykrywanie opiera się na słowach kluczowych w nazwach kategorii i tytułów i nie jest pełnym filtrem. PIN zostaje zachowany przy resecie wszystkich ustawień.
 Start¦Start
+Nach vollständigem Android-Start öffnen¦Otwieraj po pełnym uruchomieniu Androida
+Zum Testen wähle „Neu starten“ in den Geräteeinstellungen.¦Aby sprawdzić autostart, wybierz „Uruchom ponownie” w ustawieniach urządzenia.
+Nach Standby öffnen¦Otwieraj po wybudzeniu
+NexoTV kann sich öffnen, wenn das TV-Gerät das Aufwachen meldet und NexoTV noch im Hintergrund läuft.¦NexoTV może się otworzyć, jeśli urządzenie zgłosi wybudzenie, a aplikacja nadal działa w tle.
+Ab Android 10 braucht NexoTV dafür die Berechtigung „Über anderen Apps einblenden“. Ob sich die App öffnet, entscheidet das Gerät.¦Od Androida 10 NexoTV potrzebuje uprawnienia „Wyświetlanie nad innymi aplikacjami”. O otwarciu aplikacji decyduje urządzenie.
 Beim Einschalten des Geräts öffnen¦Otwieraj przy starcie urządzenia
 NexoTV startet automatisch, sobald der Fernseher oder die Box hochgefahren ist.¦NexoTV uruchamia się automatycznie, gdy tylko telewizor lub przystawka się włączy.
 Berechtigung erteilt¦Uprawnienie przyznane

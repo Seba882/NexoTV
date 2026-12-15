@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this)
         // Load settings early so colors and size are right in the very first frame.
         Profiles.init(this)
         SublistStore.clearActiveOnce(this)   // T-035: the sublist tab is gone; drop active filters once
@@ -71,7 +72,6 @@ class MainActivity : ComponentActivity() {
             runCatching { Updater.apply(app) }
             if (DriveSync.available()) runCatching { DriveBackupWorker.schedule(app) }
         }, "updater-apply").start()
-        CrashLog.install(this)
         // T-070: image cache size and decoder count follow "Device performance" (Automatic: the detected memory, as before)
         DevicePerf.init(this)
         Coil.setImageLoader(DevicePerf.imageLoader(this))
@@ -126,8 +126,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        TvWakeStart.activityResumed = true
         // After standby or app switch set the window flag again in case the system dropped it
         ScreenAwake.apply()
+    }
+
+    override fun onPause() {
+        TvWakeStart.activityResumed = false
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -136,14 +142,12 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        @Suppress("DEPRECATION")
-        val low = TRIM_MEMORY_RUNNING_LOW
-        if (level >= low) {
-            trailerPreviews.releaseIfIdle()
-            Mem.trim(this)
-        }
+        if (level >= TRIM_MEMORY_RUNNING_LOW) trailerPreviews.releaseIfIdle()
+        // UI_HIDDEN says the activity stopped being visible. The other pressure notifications can evict catalogue caches.
+        if (level >= TRIM_MEMORY_RUNNING_LOW && level != TRIM_MEMORY_UI_HIDDEN) Mem.trim(this)
     }
 
     @Suppress("OVERRIDE_DEPRECATION")

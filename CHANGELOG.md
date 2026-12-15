@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- Automatic TV genres reuse matches for channels that share a provider category.
+- TV devices can opt into opening NexoTV after a standby wake. Full Android startup has its own setting.
+- An Android ANR report includes available NexoTV source locations from the main thread.
+- Movies and Series keep their ready rows in view while a refresh prepares the replacement catalogue. An unchanged extra playlist no longer rebuilds the catalogue.
+- Large channel lists group stream quality variants in the background. Channel details wait for the focus to settle during fast scrolling.
+- Diagnostics reports more Android exit reasons and includes the installed APK version code.
 - The movie browser offers a Polish audio filter based on verified audio tracks, alongside the production country filter.
 - XMLTV retries a shortened import once when heap usage drops. The available guide stays visible during the retry.
 - The TV guide prepares quality variants for the selected list in the background. Opening the guide no longer waits on grouping every visible category.

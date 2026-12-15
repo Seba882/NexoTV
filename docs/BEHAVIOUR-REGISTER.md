@@ -370,7 +370,7 @@ Format used by `behaviour-check.sh`: one line `- Marker: \`text\` in \`path\`` p
 
 - Expected: Live TV can use the loaded channels without preparing movie or series rows. Movies and Series can show provider categories while rankings are being prepared. In the Weak device profile, the guide loads the programme as rows enter view.
 - Marker: `val live = if (tv) liveChannels else catalogue.live` in `app/src/main/java/com/ipvio/stream/HomeScreen.kt`
-- Marker: `val catalogue = enriched ?: base ?: EMPTY_HOME` in `app/src/main/java/com/ipvio/stream/HomeScreen.kt`
+- Marker: `val catalogue = enriched ?: previousCatalogue ?: base ?: EMPTY_HOME` in `app/src/main/java/com/ipvio/stream/HomeScreen.kt`
 - Marker: `if (standalone || prefetchLimit == 0)` in `app/src/main/java/com/ipvio/stream/PlayerGuide.kt`
 - Test steps: start the app in Live TV with a large mixed playlist. Open Movies and its categories. While playing live, open the guide and scroll to a channel outside the initial view. Check that its schedule still appears.
 - Status: an Android TV emulator opened the guide from a cold start, showed eight movie categories with 12,000 titles and returned to the guide. A unit test covers the guide prefetch limit. The in-player guide and playback performance on Fire TV remain to be tested.
@@ -431,7 +431,39 @@ Format used by `behaviour-check.sh`: one line `- Marker: \`text\` in \`path\`` p
 
 ### B-053 Automatic retry for a shortened XMLTV import (T-108)
 
-- Expected: after a shortened import, XMLTV checks heap usage after a minute and makes one new import attempt if there is enough room. It keeps the available guide until a complete response is ready. A newer load cancels the pending retry.
+- Expected: after a shortened import, XMLTV checks heap usage after a minute and makes one new import attempt if there is enough room and no player or held channel navigation is active. It keeps the available guide until a complete response is ready. A newer load cancels the pending retry.
 - Marker: `if (!importSchedule(retry = false)) return@launch` in `app/src/main/java/com/ipvio/stream/Epg.kt`
 - Test steps: start with an XMLTV source big enough to trigger the memory guard. Free memory, wait for the automatic retry and check that the warning clears only when a complete guide is available. Repeat with a failed response, then with a manual reload during the delay.
 - Status: the debug APK built and the JVM suite passed. Reproducing the memory-pressure cycle on a TV device is pending.
+
+### B-054 Catalogue refresh keeps prepared rows in view (T-109)
+
+- Expected: an open Movies or Series tab keeps its last rendered rows until the new catalogue is ready for the same selection. A change of playlist, selected sources, profile or visibility settings invalidates the old rows.
+- Marker: `retained[0] = DisplayCatalogue(catalogue, movieShelves)` in `app/src/main/java/com/ipvio/stream/HomeScreen.kt`
+- Test steps: open Movies with a saved playlist, return to the tab during a changed background refresh, and confirm the rows stay visible. Repeat with a source filter and with a playlist selection change.
+
+### B-055 Large channel lists and process exit reports (T-109)
+
+- Expected: large channel lists group variants off the UI thread. The programme panel follows settled channel focus and no more than two channel backdrops render at once. The diagnostics report includes the APK version code and an Android process exit reason when available.
+- Marker: `LiveBundleLogic.bundle(channels) { ensureActive() }` in `app/src/main/java/com/ipvio/stream/LiveTab.kt`
+- Marker: `val label = exitLabel(info.reason, info.status, info.pss, info.rss)` in `app/src/main/java/com/ipvio/stream/Mem.kt`
+- Test steps: open All channels from the guide and the player overlay with quality bundling enabled. Scroll rapidly, then check the programme for the final focused row and verify quality selection. Restart after a controlled process signal on an isolated emulator and inspect the report.
+
+### B-056 TV standby and full Android startup (T-110)
+
+- Expected: full Android startup and standby wake have separate settings. Standby wake can open NexoTV when its TV process receives an off/on transition and has permission for the background launch. The option defaults off and resetting General removes it.
+- Marker: `ContextCompat.registerReceiver(app, wake, filter, ContextCompat.RECEIVER_NOT_EXPORTED)` in `app/src/main/java/com/ipvio/stream/TvWakeStart.kt`
+- Test steps: enable Open after waking from standby on Android TV and grant overlay permission. Open NexoTV, press Home, put the device to sleep and wake it. Repeat with the setting disabled, then with permission denied. For the full-start setting, use Restart in device settings.
+
+### B-057 Sanitised ANR source locations (T-110)
+
+- Expected: on Android 11 and later, a retained ANR trace can add up to four NexoTV source locations from the main thread to the report. If the trace is unavailable, the ANR reason is still shown.
+- Marker: `info.traceInputStream?.use(::anrMainFrames)` in `app/src/main/java/com/ipvio/stream/Mem.kt`
+- Test steps: use a recorded main thread trace with framework and NexoTV frames followed by another thread. Verify that only the NexoTV file names and line numbers from the main thread are shown.
+
+### B-058 Live genre classification reuses provider category matches (T-111)
+
+- Expected: the automatic live categories preserve the order of genres and channels, allow multi-genre matches, and prioritise known Polish channel mappings. Channels sharing a provider category reuse its regex matches.
+- Marker: `val groupGenres = genresByGroup.getOrPut(item.group)` in `app/src/main/java/com/ipvio/stream/LiveGenre.kt`
+- Test steps: compare the genre maps produced by the category and channel-name matcher for a playlist with a known Polish channel, a channel with multiple matching genres, and an unmatched channel.
+- Status: full application unit tests and comparison against the previous matcher passed for 10,129 synthetic channels.

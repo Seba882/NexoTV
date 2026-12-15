@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -218,14 +219,31 @@ fun ChannelOverlay(
             else -> groups[activeCat].orEmpty()
         }
     }
-    val bundle = remember(rawChannels, bundleOn) { if (bundleOn) LiveBundleLogic.bundle(rawChannels) else null }
-    val chanList = bundle?.list ?: rawChannels
+    val bundle = preparedLiveBundle(rawChannels, bundleOn)
+    val grouping = bundleOn && rawChannels.size > 1 && bundle == null
+    val chanList = if (grouping) emptyList() else bundle?.list ?: rawChannels
     val variants = bundle?.variants.orEmpty()
     val startIdx = remember(chanList, variants, curId) {
         chanList.indexOfFirst { it.id == curId || variants[it.id].orEmpty().any { option -> option.id == curId } }
     }
-    val ls = key(activeCat) { rememberLazyListState(maxOf(startIdx - 2, 0)) }
-    val fc = focusedCh ?: curItem
+    val ls = key(activeCat, grouping) { rememberLazyListState(maxOf(startIdx - 2, 0)) }
+    val waitedForGrouping = remember(activeCat) { grouping }
+    LaunchedEffect(activeCat, grouping) {
+        if (waitedForGrouping && !grouping && !showCats && !inHeader && chanList.isNotEmpty()) {
+            withFrameNanos { }
+            runCatching { chanFocus.requestFocus() }
+        }
+    }
+    val highlighted = focusedCh ?: curItem
+    var settledChannel by remember(activeCat) { mutableStateOf(highlighted) }
+    LaunchedEffect(highlighted) {
+        if (settledChannel != highlighted) {
+            kotlinx.coroutines.delay(160)
+            while (LiveHold.active()) kotlinx.coroutines.delay(100)
+            settledChannel = highlighted
+        }
+    }
+    val fc = settledChannel
     val guideVariants = variants[fc?.id] ?: if (fc?.id == curId) {
         variants[chanList.getOrNull(startIdx)?.id].orEmpty()
     } else emptyList()
@@ -248,7 +266,7 @@ fun ChannelOverlay(
     var lastChannelFocus by remember(activeCat) { mutableStateOf(chanFocus) }
     var reading by remember { mutableStateOf<Pair<Item, EpgEntry>?>(null) }
     fun readProgramme(): Boolean {
-        if (fc == null || nowE == null || !hasDescription) return false
+        if (fc == null || fc.id != highlighted?.id || nowE == null || !hasDescription) return false
         reading = fc to nowE
         onProgrammeDialog(true)
         return true
@@ -390,6 +408,7 @@ fun ChannelOverlay(
                 }
             }
             val jumpScope = androidx.compose.runtime.rememberCoroutineScope()
+            if (grouping) Text("Wird geladen …", color = Muted)
             LazyColumn(
                 state = ls,
                 // Held Up/Down: at most ~9 steps per second and no scroll animation per step (as in Live TV)

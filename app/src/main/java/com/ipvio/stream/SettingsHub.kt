@@ -4,6 +4,9 @@ import android.content.Context
 import android.widget.Toast
 import java.io.File
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -487,18 +490,35 @@ private fun ParentalPage(ctx: Context, onExit: () -> Unit) {
 
 @Composable
 private fun GeneralPage(ctx: Context) {
-    var tick by remember { mutableIntStateOf(0) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var granted by remember(ctx) { mutableStateOf(hasBackgroundStartPermission(ctx)) }
+    DisposableEffect(lifecycle, ctx) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) granted = hasBackgroundStartPermission(ctx)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     SectionTitle("Start")
     ToggleRow(
-        "Beim Einschalten des Geräts öffnen",
-        "NexoTV startet automatisch, sobald der Fernseher oder die Box hochgefahren ist.",
+        "Nach vollständigem Android-Start öffnen",
+        "Zum Testen wähle „Neu starten“ in den Geräteeinstellungen.",
         General.autoStart
     ) { on ->
         General.setAutoStart(ctx, on)
-        if (on && !canStartFromBoot(ctx)) openOverlaySettings(ctx)
+        if (on && !hasBackgroundStartPermission(ctx)) openOverlaySettings(ctx)
     }
-    val granted = remember(tick, General.autoStart) { canStartFromBoot(ctx) }
-    if (General.autoStart) {
+    if (TvWakeStart.supported(ctx)) {
+        ToggleRow(
+            "Nach Standby öffnen",
+            "NexoTV kann sich öffnen, wenn das TV-Gerät das Aufwachen meldet und NexoTV noch im Hintergrund läuft.",
+            General.autoWake
+        ) { on ->
+            General.setAutoWake(ctx, on)
+            if (on && !hasBackgroundStartPermission(ctx)) openOverlaySettings(ctx)
+        }
+    }
+    if (General.autoStart || General.autoWake) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             IconLabel(
                 if (granted) AIcon.Check else AIcon.Warning,
@@ -506,9 +526,9 @@ private fun GeneralPage(ctx: Context) {
                 if (granted) Accent2 else Color(0xFFFFB454), 15.sp, iconSize = 16.dp, maxLines = 2
             )
             if (!granted) SmallPill("Einstellung öffnen") { openOverlaySettings(ctx) }
-            SmallPill("Prüfen") { tick++; reportOverlayState(ctx) }
+            SmallPill("Prüfen") { granted = hasBackgroundStartPermission(ctx); reportOverlayState(ctx) }
         }
-        Hint("Ab Android 10 erlaubt das System den Autostart nur mit dieser Berechtigung. Manche Geräte (z. B. einzelne Fire-TV-Modelle) blockieren den Autostart trotzdem; das kann die App nicht ändern.")
+        Hint("Ab Android 10 braucht NexoTV dafür die Berechtigung „Über anderen Apps einblenden“. Ob sich die App öffnet, entscheidet das Gerät.")
     }
     val tabs = listOf("Start", "Filme", "Serien", "Live TV", "Suche")
     val shown = SettingsLogic.resolveStartTab(General.startTab, AppSettings.menuOrder.toList(), AppSettings.menuHidden.toList())
@@ -550,9 +570,6 @@ private fun GeneralPage(ctx: Context) {
     VpnSection(ctx)
 }
 
-internal fun canStartFromBoot(ctx: Context): Boolean =
-    android.os.Build.VERSION.SDK_INT < 29 || android.provider.Settings.canDrawOverlays(ctx)
-
 /** Opens the overlay permission screen; falls back to the app details and the general settings (Fire TV has no overlay screen). */
 internal fun openOverlaySettings(ctx: Context) {
     val pkg = android.net.Uri.parse("package:" + ctx.packageName)
@@ -573,7 +590,7 @@ internal fun openOverlaySettings(ctx: Context) {
 
 /** Shows the result of the permission check so the "Prüfen" button gives visible feedback. */
 internal fun reportOverlayState(ctx: Context) {
-    val msg = if (canStartFromBoot(ctx)) "Berechtigung erteilt. Der Autostart ist bereit."
+    val msg = if (hasBackgroundStartPermission(ctx)) "Berechtigung erteilt"
     else "Berechtigung fehlt noch. Bitte „Einstellung öffnen“ wählen und NexoTV erlauben."
     android.widget.Toast.makeText(ctx, Lang.tr(msg), android.widget.Toast.LENGTH_LONG).show()
 }
@@ -943,7 +960,12 @@ internal fun diagReportLines(ctx: Context): List<Pair<String, String>> {
     val cfg = ctx.resources.configuration
     val items = PlaylistStore.channels
     val counts = Triple(items.count { it.kind == Kind.LIVE }, items.count { it.kind == Kind.MOVIE }, items.count { it.kind == Kind.SERIES })
-    val version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
+    @Suppress("DEPRECATION")
+    val version = runCatching {
+        val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        val code = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+        "${info.versionName} ($code)"
+    }.getOrDefault("?")
     val dens = ctx.resources.displayMetrics.density
     val err = Diag.lastError?.let { it + "  (" + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(Diag.lastErrorAt)) + ")" } ?: "keiner seit dem Start"
     return listOf(

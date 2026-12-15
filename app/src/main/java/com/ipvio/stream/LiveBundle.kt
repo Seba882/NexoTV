@@ -132,18 +132,20 @@ object LiveBundleLogic {
     )
 
     // Bundling a big list (all channels) takes noticeable time: results of the last lists are kept (same list object = same result)
+    internal const val CACHE_MIN_SIZE = 300
     private val cache = ArrayList<Pair<List<Item>, Result>>()
 
     @Synchronized
     internal fun cachedBundle(items: List<Item>): Result? =
         cache.firstOrNull { it.first === items }?.second
 
-    fun bundle(items: List<Item>): Result {
+    fun bundle(items: List<Item>, checkpoint: () -> Unit = {}): Result {
         cachedBundle(items)?.let { return it }
-        val result = bundleNow(items)
+        val result = bundleNow(items, checkpoint)
+        checkpoint()
         return synchronized(this) {
             cachedBundle(items) ?: result.also {
-                if (items.size > 300) {
+                if (items.size > CACHE_MIN_SIZE) {
                     cache.add(0, items to it)
                     if (cache.size > 6) cache.removeAt(cache.lastIndex)
                 }
@@ -151,9 +153,10 @@ object LiveBundleLogic {
         }
     }
 
-    private fun bundleNow(items: List<Item>): Result {
+    private fun bundleNow(items: List<Item>, checkpoint: () -> Unit): Result {
         val byBase = LinkedHashMap<String, ArrayList<Item>>()
-        for (i in items) {
+        for ((index, i) in items.withIndex()) {
+            if (index and 255 == 0) checkpoint()
             val base = baseName(i.title)
             // Names that normalize to nothing stay alone
             val key = if (base.isEmpty()) "id:" + i.id else base
@@ -172,7 +175,8 @@ object LiveBundleLogic {
         }
         val out = ArrayList<Item>(groups.size)
         val variants = HashMap<String, List<Item>>()
-        for (g in groups) {
+        for ((index, g) in groups.withIndex()) {
+            if (index and 255 == 0) checkpoint()
             if (g.size == 1) { out.add(g[0]); continue }
             val sorted = g.map { it to liveRank(it) }.sortedByDescending { it.second }.map { it.first }
             out.add(sorted[0])

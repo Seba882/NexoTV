@@ -19,6 +19,8 @@ object General {
     /** Refresh mode when the user never picked one: 2 = daily (see [refreshMode]). */
     const val DEFAULT_REFRESH_MODE = 2
     var autoStart by mutableStateOf(false)
+    var autoWake by mutableStateOf(false)
+        private set
     var startTab by mutableIntStateOf(0)
     var resumeLive by mutableStateOf(false)
     /** Resume the last watched movie / series at start at the remembered position. */
@@ -142,6 +144,8 @@ object General {
     fun init(c: Context) {
         val p = prefs(c)
         autoStart = p.getBoolean("auto_start", false)
+        autoWake = autoWakeEnabled(c)
+        TvWakeStart.update(c, autoWake)
         startTab = p.getInt("start_tab", 0).coerceIn(0, 4)
         resumeLive = p.getBoolean("resume_live", false)
         resumeVod = p.getBoolean("resume_vod", false)
@@ -201,6 +205,12 @@ object General {
     }
 
     fun setAutoStart(c: Context, v: Boolean) { autoStart = v; prefs(c).edit().putBoolean("auto_start", v).apply() }
+    fun setAutoWake(c: Context, v: Boolean) {
+        autoWake = v
+        prefs(c).edit().putBoolean("auto_wake", v).apply()
+        TvWakeStart.update(c, v)
+    }
+
     fun setStartTab(c: Context, v: Int) { startTab = v.coerceIn(0, 4); prefs(c).edit().putInt("start_tab", startTab).apply() }
     fun setResumeLive(c: Context, v: Boolean) { resumeLive = v; prefs(c).edit().putBoolean("resume_live", v).apply() }
     fun setResumeVod(c: Context, v: Boolean) { resumeVod = v; prefs(c).edit().putBoolean("resume_vod", v).apply() }
@@ -270,6 +280,7 @@ object General {
 
     /** Asked by the BootReceiver after system start. */
     fun autoStartEnabled(c: Context): Boolean = prefs(c).getBoolean("auto_start", false)
+    internal fun autoWakeEnabled(c: Context): Boolean = prefs(c).getBoolean("auto_wake", false)
 
     // ---- Storage ----
     fun sizeOf(f: File): Long = if (!f.exists()) 0L else if (f.isFile) f.length() else (f.listFiles()?.sumOf { sizeOf(it) } ?: 0L)
@@ -311,6 +322,7 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         val a = i.action
         if (a != Intent.ACTION_BOOT_COMPLETED && a != "android.intent.action.QUICKBOOT_POWERON") return
+        TvWakeStart.update(c, General.autoWakeEnabled(c))
         // Reminders for shows: set the alarm again after the restart
         runCatching { Reminders.schedule(c) }
         if (!General.autoStartEnabled(c) && !Boomer.isOn(c)) return

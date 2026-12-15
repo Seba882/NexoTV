@@ -50,7 +50,7 @@ internal fun bundledMovieCards(
 private data class CardOptions(val preferFirst: Boolean, val limit: Int, val ownTags: String, val matchRevision: Int)
 
 /** Only compare large catalogue inputs by identity, including when Compose restarts a pending calculation. */
-private class CatalogueInput(private val value: Any) {
+internal class CatalogueInput(private val value: Any) {
     override fun equals(other: Any?) = other is CatalogueInput && value === other.value
     override fun hashCode() = System.identityHashCode(value)
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -77,6 +78,24 @@ internal suspend fun holdJump(state: LazyListState, index: Int) {
     val peek = 90   // same margin as the app-wide soft scrolling
     if (row.offset < info.viewportStartOffset) state.scrollToItem(index, -peek)
     else if (row.offset + row.size > info.viewportEndOffset) state.scrollToItem(index, -(info.viewportEndOffset - peek - row.size).coerceAtLeast(0))
+}
+
+/** Use the existing grouped rows on a warm open and prepare large lists off the UI thread on a cold open. */
+@Composable
+internal fun preparedLiveBundle(channels: List<Item>, enabled: Boolean): LiveBundleLogic.Result? {
+    if (!enabled || channels.size < 2) return null
+    val source = CatalogueInput(channels)
+    if (channels.size <= LiveBundleLogic.CACHE_MIN_SIZE) {
+        return remember(source) { LiveBundleLogic.bundle(channels) }
+    }
+    return androidx.compose.runtime.key(source) {
+        val result by produceState(LiveBundleLogic.cachedBundle(channels)) {
+            if (value == null) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                LiveBundleLogic.bundle(channels) { ensureActive() }
+            }
+        }
+        result
+    }
 }
 
 /** T-069: filtered channel lists of the last visit (playlist filter, private categories); emptied by [ScreenCaches]. */
@@ -216,8 +235,9 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
     }
     // Quality variants of one channel as a single row (not in favorites, own lists, recordings or while filling a list)
     val bundleOn = General.bundleLive && sel != FAV_CAT && sel != "REC" && curList == null && addTo == null
-    val bundled = remember(rawList, bundleOn) { if (bundleOn) LiveBundleLogic.bundle(rawList) else null }
-    val list = bundled?.list ?: rawList
+    val bundled = preparedLiveBundle(rawList, bundleOn)
+    val grouping = bundleOn && rawList.size > 1 && bundled == null
+    val list = if (grouping) emptyList() else bundled?.list ?: rawList
     val variantsOf = bundled?.variants.orEmpty()
     // requestFocus() returns false (no exception) when the row is not composed (scrolled away). Check that result,
     // otherwise runCatching reports success and no retry happens.
@@ -241,9 +261,11 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
         }
     }
     val restoreId = remember { LastFocus.pending }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(grouping) {
+        if (grouping) return@LaunchedEffect
         val id = restoreId ?: return@LaunchedEffect
-        val i = list.indexOfFirst { it.id == id }
+        if (LastFocus.pending != id) return@LaunchedEffect
+        val i = list.indexOfFirst { it.id == id || variantsOf[it.id].orEmpty().any { variant -> variant.id == id } }
         if (i < 0) return@LaunchedEffect
         runCatching { chanState.scrollToItem(maxOf(i - 2, 0)) }
         repeat(15) {
@@ -566,7 +588,8 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
                         color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     PillButton("Fertig", light = true) { finishAdd() }
                 }
-                if (list.isEmpty()) EmptyState(
+                if (grouping) Text("Wird geladen …", color = Muted)
+                else if (list.isEmpty()) EmptyState(
                     if (sel == FAV_CAT) AIcon.Heart else AIcon.Live,
                     if (sel == FAV_CAT) "Noch keine Favoriten" else if (sel == "SEARCH") (if (query.isBlank()) "Sender suchen" else "Keine Treffer") else if (curList != null) "Diese Liste ist noch leer" else "Keine Sender",
                     when {
@@ -596,7 +619,7 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
                     itemsIndexed(list, key = if (curList != null) { ix, ch -> ch.id + "#" + ix } else null, contentType = { _, _ -> "ch" }) { i, ch ->
                         ChannelLine(
                             ch, (if (i == 0) Modifier.focusRequester(firstChan) else Modifier)
-                                .then(if (ch.id == restoreId) Modifier.focusRequester(restoreReq) else Modifier)
+                                .then(if (restoreId != null && (ch.id == restoreId || variantsOf[ch.id].orEmpty().any { it.id == restoreId })) Modifier.focusRequester(restoreReq) else Modifier)
                                 .then(if (i == list.lastIndex) Modifier.focusRequester(lastChan) else Modifier)
                                 // Favorites: the focus follows a channel that was just moved
                                 .then(if (sel == FAV_CAT) Modifier.followFav(ch.id) else Modifier), curList,
