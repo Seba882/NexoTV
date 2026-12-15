@@ -2,6 +2,9 @@ package com.ipvio.stream
 
 /** Timing rules for the first seconds after a cold start (T-047). Pure logic, no Android imports, covered by JVM tests. */
 object StartupLogic {
+    /** Keep full catalogue indexes between screens only when the library is small enough. */
+    fun cacheCatalogueIndexes(size: Int): Boolean = size in 1..25_000
+
     /** Wait before the background refresh of the playlist starts after the stored list is already on screen. */
     const val REFRESH_DELAY_MS = 4_000L
 

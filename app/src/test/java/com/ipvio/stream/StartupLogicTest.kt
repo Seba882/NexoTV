@@ -5,6 +5,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StartupLogicTest {
+    @Test fun largeLibrariesBuildIndexesOnlyForTheOpenScreen() {
+        assertEquals(false, StartupLogic.cacheCatalogueIndexes(0))
+        assertEquals(true, StartupLogic.cacheCatalogueIndexes(12_000))
+        assertEquals(true, StartupLogic.cacheCatalogueIndexes(25_000))
+        assertEquals(false, StartupLogic.cacheCatalogueIndexes(25_001))
+        assertEquals(false, StartupLogic.cacheCatalogueIndexes(102_352))
+    }
+
     @Test fun silentRefreshAfterStoredListWaits() {
         assertEquals(StartupLogic.REFRESH_DELAY_MS, StartupLogic.refreshDelayMs(shownFromStore = true, userStarted = false))
     }

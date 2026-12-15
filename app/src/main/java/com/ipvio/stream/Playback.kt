@@ -245,7 +245,7 @@ object Sources {
         val cached = index?.takeIf { it.all === all }
         val matches = when {
             cached != null -> cached.alternatives(item)
-            Mem.heapTight(0.65) -> MovieSourcesLogic.scan(item, all, MetaRepo::cachedMovieTmdbId, checkpoint)
+            !StartupLogic.cacheCatalogueIndexes(all.size) || Mem.heapTight(0.65) -> MovieSourcesLogic.scan(item, all, MetaRepo::cachedMovieTmdbId, checkpoint)
             else -> buildIndex(all, checkpoint).also {
                 checkpoint()
                 use(it)

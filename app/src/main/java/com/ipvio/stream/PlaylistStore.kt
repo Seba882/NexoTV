@@ -101,8 +101,9 @@ object PlaylistStore {
                     refilterTick++
                     // Fewer channels shown (ignored groups, languages): read the guide again, now it may fit completely
                     epgCtx?.let { c ->
-                        val es = epgUrls.hashCode().toLong() * 31 + sig(r.filter { i -> i.kind == Kind.LIVE })
-                        if (es != epgSig) { epgSig = es; Xmltv.start(c, epgUrls, r) }
+                        val live = r.filter { it.kind == Kind.LIVE }
+                        val es = epgUrls.hashCode().toLong() * 31 + sig(live)
+                        if (es != epgSig) { epgSig = es; Xmltv.start(c, epgUrls, live) }
                     }
                 }
                 if (pendingVer == ver) pendingVer = -1
@@ -1681,8 +1682,8 @@ object PlaylistStore {
         // Only refetch the TV guide if addresses or channels have changed
         // Only the shown channels: ignored groups and hidden languages are left out, so a big guide file fits into memory
         epgCtx = c.applicationContext
-        val epgItems = channels
-        val es = epg.hashCode().toLong() * 31 + sig(epgItems.filter { it.kind == Kind.LIVE })
+        val epgItems = channels.filter { it.kind == Kind.LIVE }
+        val es = epg.hashCode().toLong() * 31 + sig(epgItems)
         if (es != epgSig) { val first = epgSig == 0L; epgSig = es; Xmltv.start(c, epg, epgItems, if (first) 6_000L else 0L) }
     }
 

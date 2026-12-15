@@ -467,3 +467,10 @@ Format used by `behaviour-check.sh`: one line `- Marker: \`text\` in \`path\`` p
 - Marker: `val groupGenres = genresByGroup.getOrPut(item.group)` in `app/src/main/java/com/ipvio/stream/LiveGenre.kt`
 - Test steps: compare the genre maps produced by the category and channel-name matcher for a playlist with a known Polish channel, a channel with multiple matching genres, and an unmatched channel.
 - Status: full application unit tests and comparison against the previous matcher passed for 10,129 synthetic channels.
+
+### B-059 Large library and trailer memory (T-112)
+
+- Expected: a large catalogue remains searchable without retaining the search index after leaving Search. A playing trailer gives up its WebView on memory pressure. A quick change of title can reuse an idle WebView.
+- Marker: `handler.postDelayed(releaseIdle, TrailerLogic.BROWSE_DELAY_MS + 1_000L)` in `app/src/main/java/com/ipvio/stream/TrailerPreview.kt`
+- Marker: `fun cacheCatalogueIndexes(size: Int): Boolean = size in 1..25_000` in `app/src/main/java/com/ipvio/stream/StartupLogic.kt`
+- Test steps: browse Movies and TV while loading a large guide. Search for a film, open its sources and return. Start and stop a trailer, then allow the idle timeout. Repeat with a quick switch and with a low-memory notification during playback.
