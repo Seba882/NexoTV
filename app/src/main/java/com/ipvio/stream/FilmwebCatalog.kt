@@ -3,12 +3,11 @@ package com.ipvio.stream
 import android.os.SystemClock
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
-import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** One title match is shared by Filmweb previews, ratings and trailers. */
@@ -25,15 +24,16 @@ object FilmwebCatalog {
 
     private class LookupCache<T : Any> {
         private val cache = LruCache<String, Cached<T>>(64)
-        private val lock = Mutex()
+        private val locks = TitleLocks()
 
         fun cached(key: String): T? = cache[key]?.takeIf { it.until > SystemClock.elapsedRealtime() }?.value
 
-        suspend fun find(key: String, deadline: Long, load: suspend () -> T?): T? = lock.withLock {
+        suspend fun find(key: String, deadline: Long, load: suspend () -> T?): T? = locks.withTitle(key) {
             val now = SystemClock.elapsedRealtime()
-            cache[key]?.takeIf { it.until > now }?.let { return@withLock it.value }
-            if (now >= deadline) return@withLock null
+            cache[key]?.takeIf { it.until > now }?.let { return@withTitle it.value }
+            if (now >= deadline) return@withTitle null
             val value = load()
+            currentCoroutineContext().ensureActive()
             val ttl = if (value == null) MISS_MS else HIT_MS
             cache.put(key, Cached(value, SystemClock.elapsedRealtime() + ttl))
             value
@@ -89,7 +89,7 @@ object FilmwebCatalog {
         }
     }
 
-    private fun get(url: String, accept: String, deadline: Long): String? {
+    private suspend fun get(url: String, accept: String, deadline: Long): String? {
         var address = url.toHttpUrlOrNull() ?: return null
         repeat(3) {
             val remaining = deadline - SystemClock.elapsedRealtime()
@@ -97,14 +97,9 @@ object FilmwebCatalog {
             val request = Request.Builder().url(address).header("Accept", accept).header("Accept-Language", "pl-PL,pl;q=0.9").build()
             val call = client.newCall(request)
             call.timeout().timeout(remaining, TimeUnit.MILLISECONDS)
-            try {
-                call.execute().use { response ->
-                    if (!response.isRedirect) return if (response.isSuccessful) response.peekBody(1024L * 1024).string() else null
-                    address = response.header("Location")?.let(address::resolve) ?: return null
-                }
-            } catch (_: IOException) {
-                return null
-            }
+            val response = call.readFilmwebResponse() ?: return null
+            val location = response.redirect ?: return response.body
+            address = address.resolve(location) ?: return null
         }
         return null
     }

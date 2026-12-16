@@ -258,8 +258,7 @@ fun DownloadsSettings(ctx: Context) {
 /** The list of all downloads with queue actions (used by the settings page and by the Downloads tab). */
 @Composable
 fun DownloadList(ctx: Context, onPlay: ((DownloadStore.Entry) -> Unit)? = null) {
-    // Reading the progress map makes the list update while a download runs
-    val rows = run { DownloadStore.progress.size; DownloadStore.entries(ctx) }
+    val rows = DownloadStore.entries(ctx)
     if (rows.isEmpty()) {
         Text("Keine Downloads.", color = Muted, fontSize = 16.sp)
         return
