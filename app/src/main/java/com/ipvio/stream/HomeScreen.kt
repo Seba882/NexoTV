@@ -1,7 +1,6 @@
 package com.ipvio.stream
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -130,6 +129,7 @@ private class HomeData(
 ) {
     // These results live with the filtered catalogue, including while another tab is open.
     val cards = LastResults<List<Item>>(max = 24)
+    val categoryGenres = LastResults<Map<String, List<Item>>>()
 }
 
 private val LocalHomeCards = staticCompositionLocalOf<LastResults<List<Item>>> { error("Home cards outside HomeScreen") }
@@ -169,8 +169,8 @@ private fun buildHomeBase(all: List<Item>, order: Map<String, Int>, noAdult: Boo
     val movies = PrivateCats.filter(movies0)
     val series = PrivateCats.filter(series0)
     // Home rows never show adult titles if wanted; categories, "All movies" and Live TV keep them (whoever looks finds them there)
-    val rm = if (noAdult) movies.filterNot { ParentalLogic.isAdult(it.group, it.title) } else movies
-    val rs = if (noAdult) series.filterNot { ParentalLogic.isAdult(it.group, it.title) } else series
+    val rm = if (noAdult) ParentalLogic.homeRows(movies, checkpoint) else movies
+    val rs = if (noAdult) ParentalLogic.homeRows(series, checkpoint) else series
     val rowMP = if (rm === movies0) movieP else providerGroups(rm, order)
     val rowSP = if (rs === series0) seriesP else providerGroups(rs, order)
     return HomeData(live, movies, series, providerGroups(live, order), movieP, seriesP, rowMP, rowSP,
@@ -468,8 +468,8 @@ fun HomeScreen(
     val candidates = if (!showCatalogueRows || (tab == 0 && !HomeLayout.shown("hero"))) emptyList()
     else remember(all, trendItems, newMovies, rowSeries.size, tab, bundleMovies) {
         val candidates = when (tab) {
-            1 -> (trendItems.filter { it.kind == Kind.MOVIE }.take(8) + newMovies.take(30))
-            2 -> (trendItems.filter { it.kind == Kind.SERIES }.take(8) + rowSeries.takeLast(30).reversed())
+            1 -> (trendItems.asSequence().filter { it.kind == Kind.MOVIE }.take(8).toList() + newMovies.take(30))
+            2 -> (trendItems.asSequence().filter { it.kind == Kind.SERIES }.take(8).toList() + rowSeries.takeLast(30).reversed())
             else -> (trendItems.take(8) + newMovies.take(25) + rowSeries.takeLast(15).reversed())
         }.distinctBy { it.id }
         if (bundleMovies) VodBundle.bundle(candidates).list else candidates
@@ -524,12 +524,17 @@ fun HomeScreen(
                 val categoryRows = if (tab == 1) catalogue.rowMovies else catalogue.rowSeries
                 if (genreRows && vodBase === categoryRows) {
                     if (tab == 1) catalogue.movieG else catalogue.seriesG
-                } else withContext(VodBundle.worker) { ipvioGroups(vodBase) { ensureActive() } }
+                } else withContext(Dispatchers.Default) {
+                    catalogue.categoryGenres.get(vodBase, Classifier.version) {
+                        ipvioGroups(vodBase) { ensureActive() }.also { ensureActive() }
+                    }
+                }
             } else emptyMap()
             // Own imported lists (Letterboxd, Trakt, MyAnimeList) come first, next to the genres
             val imported = ImportedLists.groups(ctx, if (tab == 1) Kind.MOVIE else Kind.SERIES, byId)
             val prov = if (tab == 1) movieP else seriesP
-            onCategories(CatReq("$vodNoun · Kategorien", imported + g, imported + prov, SORT_NEW, area = if (tab == 1) CatOrder.MOVIE else CatOrder.SERIES))
+            onCategories(CatReq("$vodNoun · Kategorien", if (imported.isEmpty()) g else imported + g,
+                if (imported.isEmpty()) prov else imported + prov, SORT_NEW, area = if (tab == 1) CatOrder.MOVIE else CatOrder.SERIES))
         }
     }
     // One header button per imported service (Letterboxd, Trakt, MyAnimeList) that has titles in this area
@@ -801,7 +806,7 @@ fun HomeScreen(
     LaunchedEffect(bbOnState) {
         snapshotFlow { bbOnState.value && bbItemState.value != null }.collectLatest { on ->
             val t = if (on) 1f else 0f
-            if (Look.motion == 0) bbAnim.snapTo(t) else bbAnim.animateTo(t, tween(520))
+            if (Look.motion == 0 || DevicePerf.singleCatalogueLayer) bbAnim.snapTo(t) else bbAnim.animateTo(t, tween(520))
         }
     }
     // Read only in draw / layer lambdas and in BillboardLayer (no recomposition per animation frame)
@@ -1252,7 +1257,7 @@ private fun Hero(
     // Round 17c: parallax while scrolling (the constant zoom was removed for performance)
     // Hidden while a home screen trailer plays under the page (it would cover the video)
     Box(Modifier.fillMaxWidth().height(heroH).graphicsLayer { alpha = if (TrailerHole.rect != null) 0f else 1f }.background(Bg).clipToBounds().onFocusChanged { if (it.hasFocus) Billboard.cardFocus = false }) {
-        Crossfade(item, animationSpec = tween(1100), label = "heroBg") { c ->
+        CatalogueTransition(item, 1100, "heroBg") { c ->
             val m = rememberMeta(c)
             val filmweb = rememberFilmwebPreview(c, m?.year?.toIntOrNull() ?: c.year)
             // 17c: calm picture (no constant zoom any more, which made the Fire TV redraw constantly); only slight parallax while scrolling
@@ -1271,7 +1276,7 @@ private fun Hero(
             Modifier.align(Alignment.BottomStart).padding(start = dpx(39), bottom = dpx(if (home) 34 else 26)).widthIn(max = dpx(780)),
             verticalArrangement = Arrangement.spacedBy(dpx(10))
         ) {
-            Crossfade(item, animationSpec = tween(500), label = "heroText") { c ->
+            CatalogueTransition(item, 500, "heroText") { c ->
                 // with IMDb and Rotten Tomatoes rating (fetched the first time, then remembered on the device)
                 val m = rememberFullMeta(c, rememberMeta(c))
                 val year = m?.year?.toIntOrNull() ?: c.year

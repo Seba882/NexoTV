@@ -3,9 +3,8 @@ package com.ipvio.stream
 import android.content.Context
 import android.os.SystemClock
 import android.util.LruCache
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -24,10 +23,6 @@ object Filmweb {
     @Volatile private var last = 0L
     @Volatile private var mem: MutableMap<String, String>? = null
 
-    /** Changes with every new answer, so the open page shows it. */
-    var version by mutableIntStateOf(0)
-        private set
-
     private fun prefs(c: Context) = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private fun load(c: Context): MutableMap<String, String> = mem ?: synchronized(this) {
@@ -38,8 +33,8 @@ object Filmweb {
     }
 
     /** Known rating of this title, or null (not asked yet, or nothing found). */
-    fun cached(c: Context, item: Item, year: Int?): Double? =
-        FilmwebLogic.cacheKey(item.kind, item.title, year)?.let { load(c)[it]?.toDoubleOrNull() }
+    fun cached(item: Item, year: Int?): Double? =
+        FilmwebLogic.cacheKey(item.kind, item.title, year)?.let { mem?.get(it)?.toDoubleOrNull() }
 
     /**
      * Fetches the rating of one title. Does nothing when the setting is off, the title has a cached rating or
@@ -49,7 +44,7 @@ object Filmweb {
         if (!General.filmwebRatings || item.kind == Kind.LIVE || DemoMode.active) return
         val k = FilmwebLogic.cacheKey(item.kind, item.title, year) ?: return
         val ctx = c.applicationContext
-        val saved = load(ctx)
+        val saved = mem ?: withContext(Dispatchers.IO) { load(ctx) }
         if (saved[k]?.toDoubleOrNull() != null) return
         lock.withLock {
             val now = SystemClock.elapsedRealtime()
@@ -66,7 +61,6 @@ object Filmweb {
             val v = value.toString()
             saved[k] = v
             prefs(ctx).edit().putString(k, v).apply()
-            version++
         }
     }
 }

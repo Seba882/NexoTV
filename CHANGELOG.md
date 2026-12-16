@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Movie and series categories prepare folders and seasonal titles in the background and reuse recent category previews on return.
+- Constrained TVs draw one catalogue banner at a time. Browsing a poster defers cast, collection and recommendation lookups until the detail view opens.
 - Large libraries build the search index on demand. Programme guide imports retain only live channels during a catalogue refresh.
 - The trailer preview releases its WebView after a short idle period or an Android low-memory warning. Rapid switches reuse the player.
 - Automatic TV genres reuse matches for channels that share a provider category.

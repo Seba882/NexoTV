@@ -5,7 +5,7 @@ package com.ipvio.stream
  * the app detects ([Mem.tier]: 0 = low, 1 = medium, 2 = high). Pure logic, no Android imports, covered by JVM tests.
  *
  * - Automatic (default): as before, except that on devices with little memory (tier 0, most Fire TV sticks) the work nobody
- *   sees starts later (genre detection, search index). The look does not change.
+ *   sees starts later (genre detection, search index). Constrained TVs display a single catalogue preview layer.
  * - Weak device: no animations, no background picture behind the home rows, no running slideshow bar, no poster preview,
  *   no focus shadow, smaller card images, a small image cache, search index only when the search opens, the home screen is
  *   not kept under a detail page, genre detection later.
@@ -46,6 +46,10 @@ object DevicePerfLogic {
         /** Visible guide rows load their own programmes. Only other rows use this optional prefetch. */
         val guidePrefetchLimit: Int get() = if (reduceVisuals) 0 else 80
     }
+
+    /** Avoid drawing two full-size title previews at once on memory-constrained televisions. */
+    fun singleCatalogueLayer(mode: Int, tier: Int, television: Boolean): Boolean =
+        mode == WEAK || (mode == AUTO && television && tier <= 1)
 
     fun profile(mode: Int, detectedTier: Int): Profile {
         val tier = detectedTier.coerceIn(0, 2)

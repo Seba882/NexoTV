@@ -23,12 +23,16 @@ object DevicePerf {
     var profile by mutableStateOf(DevicePerfLogic.profile(DevicePerfLogic.AUTO, 1))
         private set
     private var tier = 1
+    private var television = false
+
+    val singleCatalogueLayer: Boolean get() = DevicePerfLogic.singleCatalogueLayer(mode, tier, television)
 
     /** No animations, background picture, slideshow bar, poster preview or focus shadow ("Weak device"). */
     val reduceVisuals: Boolean get() = profile.reduceVisuals
 
     fun init(c: Context) {
         tier = Mem.tier(c)
+        television = TvWakeStart.supported(c)
         mode = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY, DevicePerfLogic.AUTO).coerceIn(0, 2)
         profile = DevicePerfLogic.profile(mode, tier)
     }

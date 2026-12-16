@@ -12,6 +12,20 @@ object ParentalLogic {
     fun isAdult(group: String, title: String): Boolean =
         GROUP_RE.containsMatchIn(group) || TITLE_RE.containsMatchIn(title)
 
+    /** Reuse provider groups and rankings when filtering did not remove a title. */
+    fun homeRows(items: List<Item>, checkpoint: () -> Unit): List<Item> {
+        val adultGroups = HashMap<String, Boolean>()
+        var visible: ArrayList<Item>? = null
+        for ((index, item) in items.withIndex()) {
+            if (index and 255 == 0) checkpoint()
+            val adult = adultGroups.getOrPut(item.group) { GROUP_RE.containsMatchIn(item.group) } || TITLE_RE.containsMatchIn(item.title)
+            if (adult) {
+                if (visible == null) visible = ArrayList(items.subList(0, index))
+            } else visible?.add(item)
+        }
+        return visible ?: items
+    }
+
     fun hash(pin: String, salt: String): String {
         val d = MessageDigest.getInstance("SHA-256").digest((salt + ":" + pin).toByteArray(Charsets.UTF_8))
         return d.joinToString("") { "%02x".format(it) }

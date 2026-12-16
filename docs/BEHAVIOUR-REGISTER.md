@@ -474,3 +474,10 @@ Format used by `behaviour-check.sh`: one line `- Marker: \`text\` in \`path\`` p
 - Marker: `handler.postDelayed(releaseIdle, TrailerLogic.BROWSE_DELAY_MS + 1_000L)` in `app/src/main/java/com/ipvio/stream/TrailerPreview.kt`
 - Marker: `fun cacheCatalogueIndexes(size: Int): Boolean = size in 1..25_000` in `app/src/main/java/com/ipvio/stream/StartupLogic.kt`
 - Test steps: browse Movies and TV while loading a large guide. Search for a film, open its sources and return. Start and stop a trailer, then allow the idle timeout. Repeat with a quick switch and with a low-memory notification during playback.
+
+### B-060 TV catalogue navigation (T-113)
+
+- Expected: Categories prepares quality groups, folder contents and the Christmas shortcut off the UI thread. Returning with the same playlist and settings can reuse the previous page. Changing the source or privacy settings must not expose previous results. Movies and Series retain category ordering, counts and restoration by name.
+- Marker: `cachedMovieWork(CatFolderCache.v, source, options` in `app/src/main/java/com/ipvio/stream/CategoriesScreen.kt`
+- Marker: `if (Look.motion == 0 || DevicePerf.singleCatalogueLayer)` in `app/src/main/java/com/ipvio/stream/Billboard.kt`
+- Test steps: return to Categories several times with a large playlist. Open a category, focus a film and move right while its trailer is playing. The next poster should take focus and the old trailer should stop. Open full details to see the available cast and recommendations.

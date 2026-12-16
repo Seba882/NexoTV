@@ -29,11 +29,15 @@ internal fun rememberFilmwebPreview(item: Item, year: Int?, dwellMs: Long = 0): 
 internal fun rememberFilmwebRating(item: Item, year: Int?, dwellMs: Long = 0): Double? {
     if (!General.filmwebRatings || item.kind == Kind.LIVE || DemoMode.active) return null
     val ctx = LocalContext.current
+    var rating by remember(item.id, year) { mutableStateOf(Filmweb.cached(item, year)) }
     LaunchedEffect(item.id, year) {
-        if (dwellMs > 0) delay(dwellMs)
-        Filmweb.fetch(ctx, item, year)
+        if (rating == null) {
+            if (dwellMs > 0) delay(dwellMs)
+            Filmweb.fetch(ctx, item, year)
+            rating = Filmweb.cached(item, year)
+        }
     }
-    return remember(item.id, year, Filmweb.version) { Filmweb.cached(ctx, item, year) }
+    return rating
 }
 
 /** Overlay display-only fields. TMDB IDs and ratings remain on the original metadata. */

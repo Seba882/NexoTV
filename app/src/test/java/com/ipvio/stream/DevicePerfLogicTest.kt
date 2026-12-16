@@ -7,6 +7,15 @@ import org.junit.Test
 
 /** T-070: what "Device performance" switches. */
 class DevicePerfLogicTest {
+    @Test fun constrainedTvPreviewsHaveOneLayerAndRespectExplicitModes() {
+        for (tier in 0..2) {
+            assertEquals(tier < 2, DevicePerfLogic.singleCatalogueLayer(DevicePerfLogic.AUTO, tier, true))
+            assertFalse(DevicePerfLogic.singleCatalogueLayer(DevicePerfLogic.AUTO, tier, false))
+            assertFalse(DevicePerfLogic.singleCatalogueLayer(DevicePerfLogic.STRONG, tier, true))
+            assertTrue(DevicePerfLogic.singleCatalogueLayer(DevicePerfLogic.WEAK, tier, true))
+        }
+    }
+
     @Test
     fun automaticOnMediumAndHighMemoryIsAsBefore() {
         for (tier in 1..2) {

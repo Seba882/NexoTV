@@ -7,6 +7,8 @@ The former log is kept unchanged in `docs/tasks/WORK_STATE-history.md`. Do not a
 
 ## Current task
 
+2026-12-16. [TV catalogue navigation](T-113-tv-catalogue-navigation.md) covers repeat category visits and moving the selection during a playing cinema preview. Physical TV validation remains open.
+
 2026-12-15. [Large library and trailer memory](T-112-shield-memory-pressure.md) covers emulator comparisons with a synthetic XMLTV guide and preview playback during memory pressure. Reproduction of the reported physical Shield exit is pending.
 
 2026-12-15. [Large catalogue stress and live genre performance](T-111-large-catalogue-stress.md) checks changed movie data across an actual refresh and less repeated genre matching for large TV lists.

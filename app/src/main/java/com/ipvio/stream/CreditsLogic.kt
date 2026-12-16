@@ -60,6 +60,7 @@ object LibMatch {
 
     /** All hits in the playlist, without duplicates, in the order of the references. */
     fun matches(items: List<Item>, refs: List<Ref>, limit: Int = 60): List<Item> {
+        if (refs.isEmpty() || limit <= 0) return emptyList()
         val idx = indexFor(items)
         val seen = HashSet<String>()
         val out = ArrayList<Item>()

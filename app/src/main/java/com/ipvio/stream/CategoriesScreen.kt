@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 data class CatReq(
@@ -82,7 +84,15 @@ private fun folderViewOf(provider: Map<String, List<Item>>): Pair<List<GroupPatt
 
 /** T-069: folder views of the last category pages (movies and series), found again by the category map; emptied by [ScreenCaches]. */
 internal object CatFolderCache {
-    val v = LastResults<Pair<List<GroupPatternLogic.Folder>, Map<String, List<Item>>>>(max = 2)
+    class Page(
+        val provider: Map<String, List<Item>>,
+        val folders: Pair<List<GroupPatternLogic.Folder>, Map<String, List<Item>>>,
+        val xmas: List<Item>,
+    ) {
+        val cards = LastResults<List<Item>>(max = 4)
+    }
+    data class Options(val bundle: Boolean, val holidaySeason: Boolean, val privateVersion: Int, val holidayRevision: Long, val indexLoaded: Boolean)
+    val v = LastResults<Page>(max = 2)
 }
 
 object CatPrefs {
@@ -133,8 +143,27 @@ fun CategoriesScreen(
     // T-069: folders and the folder view are kept per category map (CatFolderCache), so the way back from a title list
     // does not repeat the pattern pass over all category names and the copy of every folder's titles
     // Categories that differ only by picture quality ("… HD", "… UHD") become one (setting "Bundle movie qualities")
-    val provider = remember(req.provider, General.bundleVod) { if (General.bundleVod) CatBundleLogic.merge(req.provider) else req.provider }
-    val folderView = remember(provider) { CatFolderCache.v.get(provider) { folderViewOf(provider) } }
+    val source = req.provider
+    // Sample metadata progress on entry so a background scan cannot displace the focused category.
+    val holidayRevision = remember(CatalogueInput(source)) { MetaRepo.holidayRevision }
+    val options = CatFolderCache.Options(General.bundleVod, remember { SeasonLogic.isXmasSeason() }, PrivateCats.version,
+        holidayRevision, MetaRepo.indexLoaded)
+    val page = cachedMovieWork(CatFolderCache.v, source, options, dispatcher = Dispatchers.Default) { checkpoint ->
+        val groups = if (options.bundle) CatBundleLogic.merge(source) else source
+        checkpoint()
+        val folders = folderViewOf(groups)
+        val holiday = if (options.holidaySeason) {
+            PrivateCats.filter(SeasonLogic.xmas(groups.values.asSequence().flatten().asIterable(), checkpoint) { MetaRepo.cached(it)?.xmasKw == true })
+        } else emptyList()
+        CatFolderCache.Page(groups, folders, holiday)
+    }
+    if (page == null) {
+        BackHandler { onBack() }
+        Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) { Text("Kategorien werden geladen …", color = Muted) }
+        return
+    }
+    val provider = page.provider
+    val folderView = page.folders
     val folders = folderView.first
     val folderByLabel = remember(folders) { folders.associateBy { folderLabel(it.prefix) } }
     val providerView: Map<String, List<Item>> = folderView.second
@@ -146,12 +175,7 @@ fun CategoriesScreen(
         if (mode == 1 && f != null) { folder = f.prefix } else { onPick(name, items, s, if (mode == 0 && name != "Sonstige" && req.ipvio.containsKey(name)) name else null) }
     }
     // Christmas titles of the whole area (provider categories hold every title once or more)
-    val xmas = remember(provider, PrivateCats.version) {
-        if (SeasonLogic.isXmasSeason()) PrivateCats.filter(
-            SeasonLogic.xmas(provider.values.asSequence().flatten().asIterable()) { MetaRepo.cached(it)?.xmasKw == true }
-        ) else emptyList()
-    }
-    val xmasCards = bundledMovieCards(xmas)
+    val xmas = page.xmas
     val entries = remember(map, az, saved, CatOrder.version, req.recent, req.watch, xmas) {
         val l = map.entries.map { it.key to it.value }
         val base = if (saved && area != null) CatOrder.sorted(area, map.keys.toList()).mapNotNull { k -> map[k]?.let { k to it } }
@@ -210,6 +234,7 @@ fun CategoriesScreen(
                 AutoGenresOff()
                 // The Christmas collection needs no automatic genres: offer it here too
                 if (xmas.isNotEmpty()) {
+                    val xmasCards = bundledMovieCards(xmas)
                     val count = if (xmasCards.isEmpty()) "" else " (${xmasCards.size})"
                     PillButton(Lang.tr(CAT_XMAS) + count, modifier = Modifier.padding(top = 12.dp), raw = true) { onPick(CAT_XMAS, xmas, req.sort, null) }
                 }
@@ -228,8 +253,8 @@ fun CategoriesScreen(
                     }
                 } else null
                 val title = if (openFolder != null) req.title + "  ·  " + openFolder.prefix else req.title
-                if (CatPrefs.listView) ListMode(title, entries, catSort, firstFocus, pillFocus, pickOrOpen, onOpen, onMove, mode == 1) { bgItem = it }
-                else TileMode(entries, catSort, firstFocus, pickOrOpen)
+                if (CatPrefs.listView) ListMode(title, entries, catSort, firstFocus, pillFocus, pickOrOpen, onOpen, onMove, mode == 1, page.cards) { bgItem = it }
+                else TileMode(entries, catSort, firstFocus, page.cards, pickOrOpen)
             }
         }
         Sidebar(tab, onGoTab, Modifier.align(SidebarPrefs.align()), sideFocus) { inSidebar = it }
@@ -259,7 +284,7 @@ object CatMemory {
 private fun ListMode(
     title: String, entries: List<Pair<String, List<Item>>>, sort: Int, firstFocus: FocusRequester, pillFocus: FocusRequester,
     onPick: (String, List<Item>, Int) -> Unit, onOpen: (Item) -> Unit,
-    onMove: ((String, Int) -> Unit)?, provider: Boolean, onFocusItem: (Item) -> Unit
+    onMove: ((String, Int) -> Unit)?, provider: Boolean, cardCache: LastResults<List<Item>>, onFocusItem: (Item) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     // #65: restore the category by its name first; the index is only the fallback (rows can move or change)
@@ -282,10 +307,10 @@ private fun ListMode(
         cur?.let { if (isTopEntry(it.first)) it.second else StalkerMore.withAdded(it.first, it.second) }.orEmpty()
     }
     val unique = if (source.firstOrNull()?.kind == Kind.MOVIE) {
-        bundledMovieCards(source, preferFirst = cur?.first == CAT_RECENT || cur?.first == CAT_WATCH)
-    } else remember(source) {
+        bundledMovieCards(source, preferFirst = cur?.first == CAT_RECENT || cur?.first == CAT_WATCH, cache = cardCache)
+    } else if (source.size <= 1) source else cachedMovieWork(cardCache, source, MetaRepo.matchRevision) {
         TopRatedLogic.collapse(source, { it.tmdb }, { MetaRepo.cached(it)?.tmdbId ?: 0 }, { it.kind == Kind.SERIES })
-    }
+    }.orEmpty()
     val prev = remember(cur?.first, unique) {
         if (isTopEntry(cur?.first.orEmpty())) unique.take(40) else unique.takeLast(40).asReversed()
     }
@@ -295,7 +320,8 @@ private fun ListMode(
         val c = cur ?: return@LaunchedEffect
         if (isTopEntry(c.first)) return@LaunchedEffect
         kotlinx.coroutines.delay(600)
-        StalkerMore.prefetch(ctx, c.first, c.second.mapTo(HashSet()) { it.kind })
+        val kinds = withContext(Dispatchers.Default) { c.second.mapTo(HashSet()) { it.kind } }
+        StalkerMore.prefetch(ctx, c.first, kinds)
     }
     SideEffect {
         CatMemory.sel[title] = sel
@@ -368,7 +394,7 @@ private fun ListMode(
                 var moveMenu by remember { mutableStateOf(false) }
                 val loaded = StalkerMore.added[e.first]
                 val all = remember(e, loaded) { if (isTopEntry(e.first)) e.second else StalkerMore.withAdded(e.first, e.second) }
-                val cards = if (i == sel) unique else bundledMovieCards(all, preferFirst = e.first == CAT_RECENT || e.first == CAT_WATCH)
+                val cards = if (i == sel) unique else bundledMovieCards(all, preferFirst = e.first == CAT_RECENT || e.first == CAT_WATCH, cache = cardCache)
                 val count = StalkerMore.total(ctx, e.first, setOfNotNull(e.second.firstOrNull()?.kind))
                     ?: cards.takeIf { it.isNotEmpty() || all.isEmpty() }?.size
                 val isFloating = floating == e.first
@@ -485,7 +511,7 @@ private fun CatListRow(
 }
 
 @Composable
-private fun TileMode(entries: List<Pair<String, List<Item>>>, sort: Int, firstFocus: FocusRequester, onPick: (String, List<Item>, Int) -> Unit) {
+private fun TileMode(entries: List<Pair<String, List<Item>>>, sort: Int, firstFocus: FocusRequester, cardCache: LastResults<List<Item>>, onPick: (String, List<Item>, Int) -> Unit) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -494,7 +520,7 @@ private fun TileMode(entries: List<Pair<String, List<Item>>>, sort: Int, firstFo
         modifier = Modifier.fillMaxSize()
     ) {
         itemsIndexed(entries) { i, e ->
-            CatTile(e.first, e.second, if (i == 0) Modifier.focusRequester(firstFocus) else Modifier) { onPick(e.first, e.second, sortFor(e.first, sort)) }
+            CatTile(e.first, e.second, cardCache, if (i == 0) Modifier.focusRequester(firstFocus) else Modifier) { onPick(e.first, e.second, sortFor(e.first, sort)) }
         }
     }
 }
@@ -504,11 +530,11 @@ private fun TileMode(entries: List<Pair<String, List<Item>>>, sort: Int, firstFo
  * name and count on the left. Without images a calm gradient in the accent color remains.
  */
 @Composable
-private fun CatTile(name: String, items: List<Item>, modifier: Modifier, onClick: () -> Unit) {
+private fun CatTile(name: String, items: List<Item>, cardCache: LastResults<List<Item>>, modifier: Modifier, onClick: () -> Unit) {
     var f by remember { mutableStateOf(false) }
     val s by animateFloatAsState(if (f) focusScale(1.04f) else 1f, label = "tile")
     val shape = RoundedCornerShape(DS.RadiusL)
-    val cards = bundledMovieCards(items, preferFirst = name == CAT_RECENT || name == CAT_WATCH)
+    val cards = bundledMovieCards(items, preferFirst = name == CAT_RECENT || name == CAT_WATCH, cache = cardCache)
     val picks = remember(cards) { if (isTopEntry(name)) cards.take(3) else cards.takeLast(3).asReversed() }
     val ver = Classifier.version
     val posters = remember(picks, ver) { picks.mapNotNull { MetaRepo.cached(it)?.poster?.let { p -> cardPoster(p) } } }

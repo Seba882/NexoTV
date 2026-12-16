@@ -150,19 +150,19 @@ private fun DetailScreenFull(
     }
     BackHandler(enabled = !embedded, onBack = onBack)
     // The age rating is fetched for older stored details only on the real detail page, not in the list preview (1.4.5)
-    val needAge = !embedded || showActions
-    val verifyMovie = needAge && item.kind == Kind.MOVIE && MetaRepo.enabled()
+    val fullDetails = !embedded || showActions
+    val verifyMovie = fullDetails && item.kind == Kind.MOVIE && MetaRepo.enabled()
     // Do not briefly show an old, unverified movie's artwork or logo while its match is being checked.
     var meta by remember(item.id, verifyMovie) { mutableStateOf(if (verifyMovie) null else MetaRepo.cached(item)) }
     var metaDone by remember(item.id) { mutableStateOf(!MetaRepo.usable(item) || item.kind == Kind.LIVE) }
     var allowFilmweb by remember(item.id, verifyMovie) { mutableStateOf(!verifyMovie) }
-    LaunchedEffect(item.id, needAge) {
+    LaunchedEffect(item.id, fullDetails) {
         if (verifyMovie) {
             val result = MetaRepo.movieDetail(ctx, item)
             meta = result.meta
             allowFilmweb = result.allowFilmweb
         } else {
-            MetaRepo.extended(ctx, item, needAge = needAge)?.let { meta = it }
+            MetaRepo.extended(ctx, item, needAge = fullDetails)?.let { meta = it }
         }
         metaDone = true
     }
@@ -174,14 +174,16 @@ private fun DetailScreenFull(
     val visibleMeta = filmwebPreviewMeta(filmwebPreview, meta, item.kind == Kind.SERIES)
     val filmwebRating = if (useFilmweb) rememberFilmwebRating(item, previewYear, dwellMs = filmwebDwell) else null
     val overview = visibleMeta?.overview
-    val credits by produceState<Credits?>(null, meta?.tmdbId) {
+    val credits by produceState<Credits?>(null, item.id, meta?.tmdbId, fullDetails) {
         val m = meta
-        value = if (m != null && m.tmdbId > 0) CreditsRepo.credits(ctx, m) else null
+        value = if (fullDetails && m != null && m.tmdbId > 0) CreditsRepo.credits(ctx, m) else null
     }
     // Match against the whole playlist in the background (an index is built the first time)
-    val similar by produceState(emptyList<Item>(), credits, all) {
-        val c = credits ?: return@produceState
-        value = withContext(Dispatchers.Default) { LibMatch.matches(all, c.similar, 30).filter { s -> s.id != item.id } }
+    val similar by produceState(emptyList<Item>(), credits, CatalogueInput(all), fullDetails) {
+        val c = credits
+        value = if (fullDetails && c != null) withContext(Dispatchers.Default) {
+            LibMatch.matches(all, c.similar, 30).filter { s -> s.id != item.id }
+        } else emptyList()
     }
 
     val seasons = remember(item) { item.episodes.map { it.season }.distinct().sorted() }
@@ -289,9 +291,9 @@ private fun DetailScreenFull(
     val castState = rememberLazyListState()
     val simState = rememberLazyListState()
     val colState = rememberLazyListState()
-    val collection by produceState(emptyList<Item>(), meta?.collectionId, all) {
+    val collection by produceState(emptyList<Item>(), meta?.collectionId, CatalogueInput(all), fullDetails) {
         val id = meta?.collectionId
-        value = if (id == null || item.kind != Kind.MOVIE) emptyList() else {
+        value = if (!fullDetails || id == null || item.kind != Kind.MOVIE) emptyList() else {
             val parts = MetaRepo.collectionParts(id)
             withContext(Dispatchers.Default) { TmdbExtraLogic.inPlaylist(parts, all) { MetaRepo.cached(it)?.tmdbId?.takeIf { t -> t > 0 } }.map { it.second } }
         }
