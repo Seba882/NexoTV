@@ -6,6 +6,15 @@ import org.junit.Test
 class CreditsLogicTest {
     private fun item(id: String, k: Kind, t: String, y: Int?) = Item(id, k, t, y, "u", null, "g")
 
+    @Test fun emptyRecommendationsNeverReadTheCatalogue() {
+        val unreadable = object : AbstractList<Item>() {
+            override val size: Int get() = error("Catalogue read")
+            override fun get(index: Int): Item = error("Catalogue read")
+        }
+        assertTrue(LibMatch.matches(unreadable, emptyList()).isEmpty())
+        assertTrue(LibMatch.matches(unreadable, listOf(Ref(1, false, "A", null, null, null)), 0).isEmpty())
+    }
+
     @Test fun matchesByTitleAndYear() {
         val items = listOf(item("1", Kind.MOVIE, "Der Pate", 1972), item("2", Kind.SERIES, "Dark", 2017), item("3", Kind.MOVIE, "Dark", 2017))
         val idx = LibMatch.Index(items)

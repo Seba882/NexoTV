@@ -252,7 +252,7 @@ fun TrailerPreview(
     val ui = Lang.code()
     val captions = TrailerLogic.wantCaptions(trailerLang, ui)
     val lang = TrailerLogic.langParams(ui, captions)
-    val blurEdges = blendIntoBackground && !DevicePerf.reduceVisuals
+    val blurEdges = blendIntoBackground && !DevicePerf.singleCatalogueLayer
     val ways = remember(filmwebMedia, key, lang, blurEdges) {
         TrailerLogic.playbackAttempts(filmwebMedia, key, preview = true, lang = lang, blurEdges = blurEdges)
     }

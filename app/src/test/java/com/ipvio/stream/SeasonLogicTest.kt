@@ -5,6 +5,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SeasonLogicTest {
+    @Test fun seasonalScanKeepsOrderKeywordHitsAndDeduplicatesAcrossGroups() {
+        fun movie(id: String, title: String, group: String) = Item(id, Kind.MOVIE, title, null, "u", null, group)
+        val first = movie("1", "Klaus", "General")
+        val second = movie("2", "The Visit", "Świąteczne")
+        val titleHit = movie("3", "Christmas Day", "General")
+        val entries = listOf(first, second, second.copy(group = "General"), titleHit, first)
+        org.junit.Assert.assertEquals(listOf(first, second, titleHit), SeasonLogic.xmas(entries) { it.id == "1" })
+        var checkpoints = 0
+        SeasonLogic.xmas(List(600) { first }, { checkpoints++ }) { false }
+        org.junit.Assert.assertTrue(checkpoints >= 3)
+    }
+
     @Test
     fun christmasTitles_inSeveralLanguages() {
         for (t in listOf("Gwiazdka w Pałacu", "Christmas at the Palace", "Świąteczny romans", "Grinch: Świąt nie będzie",

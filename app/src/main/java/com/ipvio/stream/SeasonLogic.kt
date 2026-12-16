@@ -31,8 +31,18 @@ object SeasonLogic {
      * Christmas titles of [items], each title once, in the given order: by name, or by TMDB keywords where the app already
      * knows them ([byKeywords], e.g. "Klaus" has no Christmas word in its name).
      */
-    fun xmas(items: Iterable<Item>, byKeywords: (Item) -> Boolean = { false }): List<Item> {
+    fun xmas(items: Iterable<Item>, byKeywords: (Item) -> Boolean = { false }): List<Item> =
+        xmas(items, {}, byKeywords)
+
+    fun xmas(items: Iterable<Item>, checkpoint: () -> Unit, byKeywords: (Item) -> Boolean): List<Item> {
         val seen = HashSet<String>()
-        return items.filter { (isXmas(it.title, it.group) || byKeywords(it)) && seen.add(it.id) }
+        val holidayGroups = HashMap<String, Boolean>()
+        val matches = ArrayList<Item>()
+        for ((index, item) in items.withIndex()) {
+            if (index and 255 == 0) checkpoint()
+            val holidayGroup = holidayGroups.getOrPut(item.group) { item.group.isNotEmpty() && XMAS.containsMatchIn(item.group) }
+            if ((holidayGroup || XMAS.containsMatchIn(item.title) || byKeywords(item)) && seen.add(item.id)) matches.add(item)
+        }
+        return matches
     }
 }

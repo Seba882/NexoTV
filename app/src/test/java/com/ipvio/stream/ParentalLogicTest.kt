@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ParentalLogicTest {
+    @Test fun homeRowsReuseTheLibraryAndPreserveTitleAndCategoryRestrictions() {
+        fun movie(id: Int, group: String, title: String) = Item(id.toString(), Kind.MOVIE, title, null, "u", null, group)
+        val safe = listOf(movie(1, "PL", "Travel"), movie(2, "PL", "Winter"))
+        org.junit.Assert.assertSame(safe, ParentalLogic.homeRows(safe) {})
+        val mixed = safe + movie(3, "Adult", "One") + movie(4, "PL", "XXX") + movie(5, "Adult", "Two") + safe
+        org.junit.Assert.assertEquals(mixed.filterNot { ParentalLogic.isAdult(it.group, it.title) }, ParentalLogic.homeRows(mixed) {})
+    }
+
     @Test fun detectsAdultGroups() {
         for (g in listOf("XXX | Adult", "Adults 18+", "+18 Movies", "Erotik", "Erwachsene", "porn hub", "FSK 18", "Hentai", "DE | ADULT"))
             assertTrue(g, ParentalLogic.isAdult(g, "Film"))

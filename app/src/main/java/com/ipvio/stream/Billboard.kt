@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -97,6 +98,18 @@ class PivotSpec(private val pivot: Float, private val list: () -> androidx.compo
     }
 }
 
+/** Keep just the selected title composed when the TV cannot afford overlapping previews. */
+@Composable
+internal fun <T : Item?> CatalogueTransition(
+    item: T, duration: Int, label: String, modifier: Modifier = Modifier, content: @Composable (T) -> Unit,
+) {
+    if (Look.motion == 0 || DevicePerf.singleCatalogueLayer) {
+        Box(modifier) { key(item?.id) { content(item) } }
+    } else {
+        Crossfade(item, modifier = modifier, animationSpec = tween(duration), label = label, content = content)
+    }
+}
+
 /** Full-screen background with the scene image of the title; without an image a gradient from the title color. */
 @Composable
 fun BillboardBackdrop(item: Item?, modifier: Modifier = Modifier, dim: Float = 0f, trailerOn: Boolean = false) {
@@ -104,7 +117,7 @@ fun BillboardBackdrop(item: Item?, modifier: Modifier = Modifier, dim: Float = 0
     val hole = trailerOn && TrailerHole.rect != null
     Box(modifier.holeBackground(Bg)) {
         // 17c: calm picture (no constant zoom), medium image size (w780) instead of full resolution – saves memory and computing time
-        Crossfade(item, animationSpec = tween(if (Look.motion == 0) 0 else 600), label = "bb") { it0 ->
+        CatalogueTransition(item, 600, "bb") { it0 ->
             if (it0 != null) {
                 val m = rememberMeta(it0)
                 val filmweb = rememberFilmwebPreview(it0, m?.year?.toIntOrNull() ?: it0.year, dwellMs = 350)
@@ -137,7 +150,7 @@ fun BillboardBackdrop(item: Item?, modifier: Modifier = Modifier, dim: Float = 0
 /** Info about the selected title at the top left (like the big picture, but for every selected title). */
 @Composable
 fun BillboardInfo(item: Item, modifier: Modifier = Modifier) {
-    Crossfade(item, animationSpec = tween(if (Look.motion == 0) 0 else 450), label = "bbi", modifier = modifier) { c ->
+    CatalogueTransition(item, 450, "bbi", modifier) { c ->
         val m = rememberFullMeta(c, rememberMeta(c))
         val year = m?.year?.toIntOrNull() ?: c.year
         val filmweb = rememberFilmwebPreview(c, year, dwellMs = 350)

@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -57,12 +58,13 @@ internal class CatalogueInput(private val value: Any) {
 
 @Composable
 internal fun <T : Any> cachedMovieWork(
-    cache: LastResults<T>, input: Any, options: Any, build: (() -> Unit) -> T,
+    cache: LastResults<T>, input: Any, options: Any, dispatcher: CoroutineDispatcher = VodBundle.worker,
+    build: (() -> Unit) -> T,
 ): T? {
     cache.peek(input, options)?.let { return it }
     val pending = remember(cache, CatalogueInput(input), options) { mutableStateOf<T?>(null) }
     LaunchedEffect(pending) {
-        pending.value = withContext(VodBundle.worker) {
+        pending.value = withContext(dispatcher) {
             cache.get(input, options) { build { ensureActive() }.also { ensureActive() } }
         }
     }

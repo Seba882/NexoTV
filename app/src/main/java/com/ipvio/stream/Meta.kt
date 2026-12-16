@@ -104,6 +104,15 @@ object MetaRepo {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Meta>?) = size > FULL_CAP
     }
     private val slim = ConcurrentHashMap<String, Meta>()
+    /** Sampled when entering Categories. All slim-index writes already hold the metadata lock. */
+    @Volatile var holidayRevision = 0L
+        private set
+
+    private fun putSlim(key: String, meta: Meta) {
+        val old = slim.put(key, meta)
+        if ((old?.xmasKw == true) != meta.xmasKw || (meta.xmasKw && old?.tmdbId != meta.tmdbId)) holidayRevision++
+    }
+
     private val misses: MutableSet<String> = ConcurrentHashMap.newKeySet()
     // Short retry delay for unresolved validations; never persisted as a negative match.
     private data class ValidationCooldown(val until: Long, val ambiguous: Boolean)
@@ -119,7 +128,7 @@ object MetaRepo {
         val current = slim[k]
         if (current != null && current.matchVersion >= DETAIL_MATCH_V &&
             (m.matchVersion < current.matchVersion || (!allowVerifiedIdChange && m.tmdbId != current.tmdbId))) return@synchronized
-        mem[k] = m; slim[k] = slimOf(m); slimTs[k] = System.currentTimeMillis(); dirty = true
+        mem[k] = m; putSlim(k, slimOf(m)); slimTs[k] = System.currentTimeMillis(); dirty = true
     }
     /** Time at which the slim entry came from TMDB (for the 30-day refresh) */
     private val slimTs = ConcurrentHashMap<String, Long>()
@@ -190,7 +199,7 @@ object MetaRepo {
                             // Loading an old index concurrently must not undo a newly verified match.
                             val current = slim[k]
                             if (current == null || current.matchVersion < loaded.matchVersion) {
-                                slim[k] = loaded
+                                putSlim(k, loaded)
                                 slimTs[k] = ts
                             }
                         }
@@ -725,7 +734,7 @@ object MetaRepo {
                 val current = slim[k]
                 if (current?.countries.isNullOrEmpty() && (current == null ||
                         (current.tmdbId == m.tmdbId && current.matchVersion <= m.matchVersion))) {
-                    slim[k] = slimOf(m); dirty = true
+                    putSlim(k, slimOf(m)); dirty = true
                 }
             }
             return
