@@ -131,7 +131,7 @@ object FilmwebLogic {
      * The hit that fits the title: same kind, name matching after [MatchLogic.norm] and, where both have a year, a
      * difference of at most one (release dates differ by country). Without such a hit: null, so no wrong rating shows.
      */
-    fun pick(hits: List<Hit>, title: String, year: Int?, tv: Boolean, resolveYear: (Hit) -> Int? = { null }): Hit? {
+    inline fun pick(hits: List<Hit>, title: String, year: Int?, tv: Boolean, resolveYear: (Hit) -> Int? = { null }): Hit? {
         val want = MatchLogic.norm(searchTitle(title))
         if (want.isEmpty()) return null
         val same = hits.filter {

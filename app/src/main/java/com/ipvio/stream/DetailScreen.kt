@@ -197,7 +197,9 @@ private fun DetailScreenFull(
     val eps = remember(item, season) { item.episodes.filter { it.season == season } }
     // Counter: raised after marking by hand so that checkmarks and buttons redraw
     var progVer by remember(item.id) { mutableIntStateOf(0) }
-    val progress = remember(item.id, progVer) { EpProgress.of(ctx, item.id).toMap() }
+    val progress = remember(item.id, progVer, showActions) {
+        if (showActions || item.kind == Kind.SERIES) EpProgress.of(ctx, item.id) else emptyMap()
+    }
 
     val saved = remember(item.id) { VariantPref.get(ctx, item.id) }
     var prefQ by remember(item.id) { mutableStateOf(saved.first) }

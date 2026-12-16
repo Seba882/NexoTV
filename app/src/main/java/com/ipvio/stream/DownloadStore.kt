@@ -27,7 +27,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
@@ -46,6 +48,7 @@ object DownloadStore {
 
     /** Progress per download id (observable). */
     val progress = mutableStateMapOf<String, Int>()
+    private val downloads = mutableStateMapOf<String, Download>()
 
     private var manager: DownloadManager? = null
     private var store: SimpleCache? = null
@@ -100,26 +103,54 @@ object DownloadStore {
         m.setMaxParallelDownloads(1)
         m.setRequirements(requirementsFor(wifiOnly(app)))
         m.addListener(object : DownloadManager.Listener {
+            // Listener events take precedence over a snapshot still being read from the database.
+            private var changed: MutableSet<String>? = HashSet()
+
             override fun onInitialized(manager: DownloadManager) {
-                manager.currentDownloads.forEach { update(it) }
+                manager.currentDownloads.forEach { onDownloadChanged(manager, it, null) }
+                val index = manager.downloadIndex
+                bg.launch {
+                    val restored = try {
+                        index.getDownloads(Download.STATE_COMPLETED, Download.STATE_FAILED).use { cursor ->
+                            buildList { while (cursor.moveToNext()) add(cursor.download) }
+                        }
+                    } catch (e: IOException) {
+                        Diag.report("Download index: " + e.javaClass.simpleName)
+                        emptyList()
+                    }
+                    withContext(Dispatchers.Main) {
+                        val newer = changed.orEmpty()
+                        changed = null
+                        for (download in restored) {
+                            if (download.request.id !in newer) update(download)
+                        }
+                    }
+                    cleanup(app)
+                }
             }
 
-            override fun onDownloadChanged(manager: DownloadManager, download: Download, finalException: Exception?) = update(download)
+            override fun onDownloadChanged(manager: DownloadManager, download: Download, finalException: Exception?) {
+                changed?.add(download.request.id)
+                update(download)
+            }
             override fun onDownloadRemoved(manager: DownloadManager, download: Download) {
+                changed?.add(download.request.id)
+                downloads.remove(download.request.id)
                 progress.remove(download.request.id)
-                doneIds.remove(download.request.uri.toString())
+                doneIds.remove(download.request.uri.toString(), download.request.id)
             }
         })
-        m.currentDownloads.forEach { update(it) }
         manager = m
-        bg.launch { cleanup(app) }
         return m
     }
 
     private fun update(d: Download) {
+        val previous = downloads.put(d.request.id, d)
+        if (previous?.state == Download.STATE_COMPLETED) {
+            doneIds.remove(previous.request.uri.toString(), previous.request.id)
+        }
         val addr = d.request.uri.toString()
         if (d.state == Download.STATE_COMPLETED) doneIds[addr] = d.request.id
-        else if (d.state != Download.STATE_DOWNLOADING) doneIds.remove(addr)
         progress[d.request.id] = when (d.state) {
             Download.STATE_COMPLETED -> DONE
             Download.STATE_FAILED -> FAILED
@@ -161,16 +192,21 @@ object DownloadStore {
 
     /** Address to play for [item] when it is downloaded (the chosen quality for HLS), otherwise null. */
     fun localUrlFor(c: Context, item: Item): String? {
-        val id = DownloadLogic.keyFor(item)
-        return manager(c).currentDownloads.firstOrNull { it.request.id == id && it.state == Download.STATE_COMPLETED }?.request?.uri?.toString()
+        manager(c)
+        val download = downloads[DownloadLogic.keyFor(item)] ?: return null
+        return download.takeIf { it.state == Download.STATE_COMPLETED }?.request?.uri?.toString()
     }
 
     /** One row of the download list: id, title, Media3 state, bytes on the storage. */
     class Entry(val id: String, val title: String, val state: Int, val bytes: Long, val url: String)
 
     /** All downloads (finished, running, failed), for the download list. */
-    fun entries(c: Context): List<Entry> = manager(c).currentDownloads.map { d ->
-        Entry(d.request.id, runCatching { String(d.request.data ?: ByteArray(0), Charsets.UTF_8) }.getOrDefault(d.request.id), d.state, d.bytesDownloaded, d.request.uri.toString())
+    fun entries(c: Context): List<Entry> {
+        manager(c)
+        return downloads.values.sortedBy { it.startTimeMs }.map { d ->
+            val title = String(d.request.data, Charsets.UTF_8).ifBlank { d.request.id }
+            Entry(d.request.id, title, d.state, d.bytesDownloaded, d.request.uri.toString())
+        }
     }
 
     /** Stop reason used for a paused download (any value other than "none" keeps it stopped). */
@@ -184,13 +220,10 @@ object DownloadStore {
     fun resume(c: Context, id: String) =
         DownloadService.sendSetStopReason(c, VodDownloadService::class.java, id, Download.STOP_REASON_NONE, false)
 
-    /** Starts a failed download again: removes it, then adds the same request again (after the removal has been processed). */
+    /** Media3 requeues failed requests by ID and retains already downloaded segments. */
     fun retry(c: Context, id: String) {
-        val request = manager(c).currentDownloads.firstOrNull { it.request.id == id }?.request ?: return
-        DownloadService.sendRemoveDownload(c, VodDownloadService::class.java, id, false)
-        Handler(Looper.getMainLooper()).postDelayed({
-            DownloadService.sendAddDownload(c, VodDownloadService::class.java, request, true)
-        }, 500L)
+        val failed = downloads[id]?.takeIf { it.state == Download.STATE_FAILED } ?: return
+        DownloadService.sendAddDownload(c, VodDownloadService::class.java, failed.request, true)
     }
 
     /** True when at least one download exists (the sidebar tab is shown only then). */
@@ -215,15 +248,22 @@ object DownloadStore {
     }
 
     /** Automatic deletion (T-052a): removes finished downloads that were not used for the chosen number of days. */
-    fun cleanup(c: Context) {
+    private suspend fun cleanup(c: Context) {
         val days = autoDeleteDays(c)
         if (days <= 0) return
         val now = System.currentTimeMillis()
-        manager(c).currentDownloads
+        downloads.toMap().values
             .filter { it.state == Download.STATE_COMPLETED }
             .filter { DownloadLogic.expired(lastUsed(c, it.request.id, now), now, days) }
             // Removing starts the service: that is done on the main thread, not from the background
-            .forEach { d -> Handler(Looper.getMainLooper()).post { removeId(c, d.request.id) } }
+            .forEach { d ->
+                withContext(Dispatchers.Main) {
+                    val id = d.request.id
+                    if (downloads[id] === d && DownloadLogic.expired(lastUsed(c, id, now), now, autoDeleteDays(c))) {
+                        removeId(c, id)
+                    }
+                }
+            }
     }
 
     /** Called when a finished download is played: keeps the "last used" date (at most once per hour). */

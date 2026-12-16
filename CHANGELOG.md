@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Returning from a title reuses movie filters and sorting until the catalogue or selection changes.
+- Browsing films no longer retains empty progress records. A memory trim discards pending cache writes.
+- Moving to another preview cancels obsolete Filmweb requests. Different titles can load independently.
+- Offline downloads restore completed and failed entries after restart and support retrying failed transfers.
 - Movie and series categories prepare folders and seasonal titles in the background and reuse recent category previews on return.
 - Constrained TVs draw one catalogue banner at a time. Browsing a poster defers cast, collection and recommendation lookups until the detail view opens.
 - Large libraries build the search index on demand. Programme guide imports retain only live channels during a catalogue refresh.

@@ -13,13 +13,19 @@ class LastResults<V : Any>(private val max: Int = 1) {
     private class Entry<V>(val input: Any, val extra: Any?, val value: V)
 
     private val entries = ArrayList<Entry<V>>(max)
+    private var generation = 0L
 
     /** The stored result for [input] and [extra], or the result of [build], which is then stored. */
     fun get(input: Any, extra: Any? = null, build: () -> V): V {
-        synchronized(this) { find(input, extra)?.let { return it } }
+        val started = synchronized(this) {
+            find(input, extra)?.let { return it }
+            generation
+        }
         // Built outside the lock: a long pass must not block other screens that only read
         val v = build()
         synchronized(this) {
+            // A memory trim during the build must also retire results that were still in flight.
+            if (generation != started) return v
             // Another thread was faster: keep one object, so identity checks further down still match
             find(input, extra)?.let { return it }
             entries.add(0, Entry(input, extra, v))
@@ -40,7 +46,10 @@ class LastResults<V : Any>(private val max: Int = 1) {
         if (entries.size > max) entries.removeAt(entries.lastIndex)
     }
 
-    fun clear() = synchronized(this) { entries.clear() }
+    @Synchronized fun clear() {
+        generation++
+        entries.clear()
+    }
 
     private fun find(input: Any, extra: Any?): V? = entries.firstOrNull { it.input === input && it.extra == extra }?.value
 }

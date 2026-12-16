@@ -9,7 +9,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Filmweb ratings for a visible title ([FilmwebLogic]). Only one title is looked up at a time. Successful ratings
+ * Filmweb ratings for a visible title ([FilmwebLogic]). Request starts are spaced out. Successful ratings
  * are saved. Missing results are retried on a later visit after a short cooldown.
  */
 object Filmweb {
@@ -18,7 +18,8 @@ object Filmweb {
     private const val GAP_MS = 700L
     private const val RETRY_MS = 60_000L
 
-    private val lock = Mutex()
+    private val titles = TitleLocks()
+    private val pace = Mutex()
     private val retryAfter = LruCache<String, Long>(128)
     @Volatile private var last = 0L
     @Volatile private var mem: MutableMap<String, String>? = null
@@ -46,17 +47,18 @@ object Filmweb {
         val ctx = c.applicationContext
         val saved = mem ?: withContext(Dispatchers.IO) { load(ctx) }
         if (saved[k]?.toDoubleOrNull() != null) return
-        lock.withLock {
-            val now = SystemClock.elapsedRealtime()
-            if (saved[k]?.toDoubleOrNull() != null || now < (retryAfter[k] ?: 0L)) return
-            val wait = GAP_MS - (now - last)
-            if (wait > 0) kotlinx.coroutines.delay(wait)
+        titles.withTitle(k) {
+            if (saved[k]?.toDoubleOrNull() != null || SystemClock.elapsedRealtime() < (retryAfter[k] ?: 0L)) return@withTitle
+            pace.withLock {
+                val wait = GAP_MS - (SystemClock.elapsedRealtime() - last)
+                if (wait > 0) kotlinx.coroutines.delay(wait)
+                last = SystemClock.elapsedRealtime()
+            }
             val value = FilmwebCatalog.rating(item, year)
-            last = SystemClock.elapsedRealtime()
             if (value == null) {
-                retryAfter.put(k, last + RETRY_MS)
+                retryAfter.put(k, SystemClock.elapsedRealtime() + RETRY_MS)
                 Diag.note("Filmweb: no rating for " + item.title.take(60))
-                return
+                return@withTitle
             }
             val v = value.toString()
             saved[k] = v

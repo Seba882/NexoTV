@@ -69,9 +69,9 @@ class BrowseState(req0: BrowseReq) {
     /** State of the genre detection with which it was sorted. New info re-sorts only on request (no reordering under the cursor). */
     var ver by mutableIntStateOf(Classifier.version)
     // Last computed result: returning from the detail page shows the same list again immediately
-    internal var lastKey: BrowseKey? = null
-    internal var lastList: List<Item>? = null
-    internal var lastFacets: Pair<Int, Facets>? = null
+    internal val results = LastResults<List<Item>>()
+    internal val facets = LastResults<Facets>()
+    internal val scanCandidates = LastResults<List<Item>>()
     /** T-069: language choices of [req]'s titles (counted in the background, kept for the return from the detail page) */
     internal var lastLangs: Pair<List<Item>, List<String>>? = null
 }
@@ -80,7 +80,8 @@ internal enum class BrowseTracks { ALL, APP_LANGUAGE, POLISH_AUDIO }
 
 internal data class BrowseKey(val sort: Int, val minRi: Int, val year: String, val genre: String?, val country: String?, val ver: Int, val source: Int = -1, val lang: String? = null,
     val tracks: BrowseTracks = BrowseTracks.ALL, val scanVer: Int = 0, val notGenres: Set<String> = emptySet(), val bundleVod: Boolean = false,
-    val yearRange: IntRange? = null)
+    val yearRange: IntRange? = null, val uiLanguage: String = "", val matchRevision: Int = 0,
+    val indexLoaded: Boolean = false, val providerTags: String = "")
 
 /** Choices for the filters (genres, countries, years) – from the titles of the list. */
 internal class Facets(val genres: List<String>, val countries: List<Pair<String, String>>, val years: List<String>)
@@ -135,9 +136,10 @@ internal fun yearMatches(label: String, y: Int, range: IntRange? = null): Boolea
 private fun countryName(code: String): String =
     Locale.Builder().setRegion(code).build().getDisplayCountry(Lang.locale()).ifBlank { code }
 
-private fun facetsOf(items: List<Item>): Facets {
+private fun facetsOf(items: List<Item>, checkpoint: () -> Unit): Facets {
     val g = HashSet<String>(); val c = HashSet<String>(); val y = HashSet<Int>()
-    for (i in items) {
+    for ((index, i) in items.withIndex()) {
+        if (index and 511 == 0) checkpoint()
         val m = MetaRepo.cached(i)
         if (m != null) { g.addAll(Genres.categoriesOf(m)); c.addAll(m.countries) }
         val yr = yearOf(i, m)
@@ -156,11 +158,13 @@ private fun ofSource(items: List<Item>, k: Int): List<Item> {
     return items.filter { PlaylistStore.inSource(it, k) }
 }
 
-private fun filterAndSort(items: List<Item>, k: BrowseKey, keep: ((Item) -> Boolean)? = null, checkpoint: () -> Unit): List<Item> {
+internal fun filterAndSort(items: List<Item>, k: BrowseKey, keep: ((Item) -> Boolean)? = null, checkpoint: () -> Unit): List<Item> {
     val minR = RATING_VALUES[k.minRi]
     // Apply playlist and language filters before choosing a representative.
     val source = ofSource(items, k.source)
-    val matches = source.filterIndexed { index, i ->
+    val unfiltered = keep == null && k.minRi == 0 && k.year == "Alle" && k.yearRange == null &&
+        k.country == null && k.lang == null && k.genre == null && k.notGenres.isEmpty()
+    val matches = if (unfiltered) source else source.filterIndexed { index, i ->
         if ((index and 511) == 0) checkpoint()
         if (keep != null && !keep(i)) return@filterIndexed false
         val m = MetaRepo.cached(i)
@@ -173,6 +177,7 @@ private fun filterAndSort(items: List<Item>, k: BrowseKey, keep: ((Item) -> Bool
         // A title with no genre can pass exclusions, but cannot match an included genre.
         (k.genre == null || k.genre in genres) && (k.notGenres.isEmpty() || genres.none { it in k.notGenres })
     }
+    checkpoint()
     val bundle = if (k.bundleVod) VodBundle.of(if (matches.size == source.size) source else matches, k.ver, checkpoint) else null
     val f = bundle?.list ?: matches
     return when (k.sort) {
@@ -220,8 +225,13 @@ var restoreIdx by remember { mutableIntStateOf(state.focused) }
     BackHandler(enabled = !inFilters && !inSidebar) { runCatching { filterFocus.requestFocus() } }
 
     // Filter choices and result list are computed in the background ("All movies" can have 60,000 titles)
-    val facets by produceState(state.lastFacets?.takeIf { it.first == ver }?.second, req, ver) {
-        value = withContext(Dispatchers.Default) { facetsOf(req.items) }.also { state.lastFacets = ver to it }
+    val uiLang = Lang.code()
+    val input = CatalogueInput(req.items)
+    val facetKey = listOf(ver, uiLang, MetaRepo.matchRevision, MetaRepo.indexLoaded)
+    val facets by produceState(state.facets.peek(req.items, facetKey), input, facetKey) {
+        value = state.facets.peek(req.items, facetKey) ?: withContext(Dispatchers.Default) {
+            state.facets.get(req.items, facetKey) { facetsOf(req.items) { ensureActive() } }
+        }
     }
     val genres = facets?.genres.orEmpty()
     // #27: opened from an IPVIO genre category: show it in the Genre pill. The list already is that genre, so it does not change.
@@ -248,18 +258,21 @@ var restoreIdx by remember { mutableIntStateOf(state.focused) }
         state.lastLangs?.takeIf { it.first === items }?.let { value = it.second; return@produceState }
         value = withContext(Dispatchers.Default) { BrowseLangPrefs.available(items) }.also { state.lastLangs = items to it }
     }
-    val uiLang = Lang.code()
     val polishAudioLabel = Lang.tr("Polnischer Ton")
     val hasTrackFilter = state.tracks != BrowseTracks.ALL
     val key = BrowseKey(state.sort, state.minRi, state.year, state.genre, state.country, ver, state.source, state.lang,
-        state.tracks, if (hasTrackFilter) LangScan.version else 0, state.notGenres, General.bundleVod, state.yearRange)
-    val listOrNull by produceState(state.lastList?.takeIf { state.lastKey == key }, req, key) {
+        state.tracks, if (hasTrackFilter) LangScan.version else 0, state.notGenres, General.bundleVod, state.yearRange,
+        uiLang, MetaRepo.matchRevision, MetaRepo.indexLoaded, General.ownTags)
+    val listOrNull by produceState(state.results.peek(req.items, key), input, key) {
+        state.results.peek(req.items, key)?.let { value = it; return@produceState }
         val keep: ((Item) -> Boolean)? = when (key.tracks) {
             BrowseTracks.ALL -> null
             BrowseTracks.APP_LANGUAGE -> { i -> LangScan.result(ctx, i)?.has(uiLang) == true }
             BrowseTracks.POLISH_AUDIO -> { i -> LangScan.result(ctx, i)?.hasAudio("pl") == true }
         }
-        value = withContext(VodBundle.worker) { filterAndSort(req.items, key, keep) { ensureActive() } }.also { state.lastKey = key; state.lastList = it }
+        value = withContext(VodBundle.worker) {
+            state.results.get(req.items, key) { filterAndSort(req.items, key, keep) { ensureActive() } }
+        }
     }
     val list = listOrNull.orEmpty()
     val ready = listOrNull != null
@@ -301,12 +314,11 @@ var restoreIdx by remember { mutableIntStateOf(state.focused) }
     }
     // The Polish audio check includes every matching stream because bundled sources can carry different tracks.
     val untracked = key.copy(tracks = BrowseTracks.ALL, scanVer = 0, bundleVod = key.bundleVod && key.tracks != BrowseTracks.POLISH_AUDIO)
-    val checkedCandidates by produceState<Pair<BrowseKey, List<Item>>?>(null, req, untracked, hasTrackFilter) {
-        value = if (hasTrackFilter) {
-            untracked to withContext(VodBundle.worker) { filterAndSort(req.items, untracked) { ensureActive() } }
-        } else null
-    }
-    val scanBase = if (hasTrackFilter) checkedCandidates?.takeIf { it.first == untracked }?.second else listOrNull
+    val scanBase = if (hasTrackFilter) {
+        cachedMovieWork(state.scanCandidates, req.items, untracked) { checkpoint ->
+            filterAndSort(req.items, untracked, checkpoint = checkpoint)
+        }
+    } else listOrNull
 
     LaunchedEffect(ready) {
         if (!ready) return@LaunchedEffect
@@ -331,7 +343,7 @@ var restoreIdx by remember { mutableIntStateOf(state.focused) }
         if (!jumpFirst) return@LaunchedEffect
         // wait until the re-sorted list is ready (at most 5 s), then to the very top and highlight the first title
         var w = 0
-        while (state.lastKey != key && w < 5000) { delay(50); w += 50 }
+        while (state.results.peek(req.items, key) == null && w < 5000) { delay(50); w += 50 }
         if (BrowsePrefs.cinema) { listState.scrollToItem(0) } else { runCatching { gridState.scrollToItem(0) } }
         withFrameNanos { }
         withFrameNanos { }

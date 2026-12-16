@@ -188,18 +188,14 @@ private fun orderedGroups(g: Map<String, List<Item>>, genre: Boolean, area: Stri
 
 /** Filtered lists per area, so the same list object comes back and [HomeCache] can recognize it (no full recompute on every tab switch). */
 private object AreaCache {
-    private class Entry(val all: List<Item>, val sources: Set<Int>, val result: List<Item>)
-    private val entries = HashMap<Int, Entry>()
-    @Synchronized fun peek(all: List<Item>, tab: Int, ks: Set<Int>): List<Item>? =
-        entries[tab]?.takeIf { it.all === all && it.sources == ks }?.result
+    private val entries = mapOf(1 to LastResults<List<Item>>(), 2 to LastResults<List<Item>>())
+    fun peek(all: List<Item>, tab: Int, ks: Set<Int>): List<Item>? =
+        entries[tab]?.peek(all, ks)
 
     fun get(all: List<Item>, tab: Int, ks: Set<Int>): List<Item> {
-        peek(all, tab, ks)?.let { return it }
-        val filtered = AreaSource.filter(all, tab, ks)
-        synchronized(this) { entries[tab] = Entry(all, ks, filtered) }
-        return filtered
+        return entries.getValue(tab).get(all, ks) { AreaSource.filter(all, tab, ks) }
     }
-    @Synchronized fun clear() { entries.clear() }
+    fun clear() = entries.values.forEach { it.clear() }
 }
 
 internal fun clearMovieAreaCache() {

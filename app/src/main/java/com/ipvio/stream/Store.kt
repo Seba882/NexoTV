@@ -614,7 +614,7 @@ object WatchStore {
 
 /**
  * Progress per episode (for bars and "watched" in the episode list). One compact line per series;
- * the 150 most recently watched series are remembered.
+ * Only titles with saved progress need an entry in memory.
  */
 object EpProgress {
     private const val MAX_SERIES = 400
@@ -622,7 +622,13 @@ object EpProgress {
     private fun prefs(c: Context) = Profiles.sp(c, "ipvio_eprog")
 
     @Synchronized
-    fun of(c: Context, seriesId: String): Map<Long, ResumeLogic.EpPos> = load(c, seriesId)
+    fun of(c: Context, seriesId: String): Map<Long, ResumeLogic.EpPos> {
+        cache[seriesId]?.let { return it.toMap() }
+        val saved = prefs(c).getString(seriesId, null) ?: return emptyMap()
+        val decoded = ResumeLogic.decode(saved.substringAfter('|'))
+        if (decoded.isNotEmpty()) cache[seriesId] = decoded
+        return decoded.toMap()
+    }
 
     private fun load(c: Context, id: String): LinkedHashMap<Long, ResumeLogic.EpPos> =
         cache.getOrPut(id) { ResumeLogic.decode(prefs(c).getString(id, null)?.substringAfter('|')) }
@@ -686,11 +692,13 @@ object EpProgress {
     private fun store(c: Context, seriesId: String, m: Map<Long, ResumeLogic.EpPos>) {
         val p = prefs(c)
         val e = p.edit().putString(seriesId, System.currentTimeMillis().toString() + "|" + ResumeLogic.encode(m))
-        if (p.all.size > MAX_SERIES) {
+        val all = p.all
+        val overflow = all.size + (if (seriesId in all) 0 else 1) - MAX_SERIES
+        if (overflow > 0) {
             // forget the oldest series
-            p.all.entries.filter { it.key != seriesId }
+            all.entries.filter { it.key != seriesId }
                 .sortedBy { (it.value as? String)?.substringBefore('|')?.toLongOrNull() ?: 0L }
-                .take(p.all.size - MAX_SERIES).forEach { e.remove(it.key); cache.remove(it.key) }
+                .take(overflow).forEach { e.remove(it.key); cache.remove(it.key) }
         }
         e.apply()
     }

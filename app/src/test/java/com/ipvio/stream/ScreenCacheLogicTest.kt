@@ -7,6 +7,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScreenCacheLogicTest {
+    @Test
+    fun clearingDuringBuildCannotRepopulateOrEvictNewerData() {
+        val cache = LastResults<String>()
+        val old = Any()
+        val fresh = Any()
+        val result = cache.get(old) {
+            cache.clear()
+            cache.get(fresh) { "current" }
+            "obsolete"
+        }
+        assertEquals("obsolete", result)
+        assertNull(cache.peek(old))
+        assertEquals("current", cache.peek(fresh))
+    }
+
     private data class Ch(val id: String, val name: String)
 
     @Test
