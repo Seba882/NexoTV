@@ -526,14 +526,7 @@ private fun DetailScreenFull(
                             Kicker(kindLabel(item.kind), raw = false)
                             qualityOf(item)?.let { PreviewQualityBadge(it) }
                         }
-                        // Title logo from TMDB (like Prime Video / Netflix); the text title stays as fallback when there is none or it fails
-                        val logoUrl = meta?.logo?.takeIf { General.titleLogo }?.let { "https://image.tmdb.org/t/p/w500$it" }
-                        var logoFailed by remember(logoUrl) { mutableStateOf(false) }
-                        if (!trailerVisible && logoUrl != null && !logoFailed) {
-                            AsyncImage(logoUrl, ShowName.of(item.title), Modifier.height(110.dp).widthIn(max = 620.dp).padding(vertical = 6.dp),
-                                contentScale = ContentScale.Fit, alignment = Alignment.CenterStart, onError = { logoFailed = true })
-                        } else if (!trailerVisible) Text(raw = true, text = ShowName.of(item.title), color = Tok.TextHi, fontSize = spx(84), lineHeight = spx(84), fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-1.5).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (!trailerVisible) CatalogueTitle(ShowName.of(item.title), MetaRepo.titleLogo(meta), 84, dpx(620), dpx(104))
                         if (!trailerVisible) HeroMetaLine(item, visibleMeta, filmwebRating = filmwebRating)
                         // Tracks of the file read from its header (T-033, issue #24); series: first episode of the shown season
                         if (showActions && item.kind != Kind.LIVE && !DemoMode.active && !trailerVisible) playUrl?.let { ProbeLine(it) }

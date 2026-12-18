@@ -448,6 +448,9 @@ private fun ListMode(
             val byWidth = (maxWidth - gap * (cols - 1)) / cols
             val posterW = minOf(byWidth, ((maxHeight - gap - 48.dp) / 2f) / 1.5f)
             if (cur != null) Box(Modifier.fillMaxSize()) {
+                if (inPreview) PrefetchTitleLogos(prev, prev.indexOfFirst { it.id == focusedItem?.id }, includeFocus = true) {
+                    if (previewState.isScrollInProgress) emptyList() else previewState.layoutInfo.visibleItemsInfo.map { it.index }
+                }
                 androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
                     columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(cols),
                     state = previewState,

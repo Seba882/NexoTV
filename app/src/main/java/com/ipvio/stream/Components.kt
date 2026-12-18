@@ -165,6 +165,7 @@ fun PosterCard(
     val border by animateColorAsState(if (f) Accent2 else Color.Transparent, label = "pborder")
     val shape = RoundedCornerShape(DS.RadiusM)
     val live = item.kind == Kind.LIVE
+    val displayTitle = ShowName.of(item.title)
     val img: String? = when {
         live -> item.logo
         m?.poster != null -> cardPoster(m.poster)
@@ -188,9 +189,9 @@ fun PosterCard(
             contentAlignment = Alignment.Center
         ) {
             // Round 17: placeholder (gradient, initials, icon, title) below the image, stays visible if it is missing or does not load
-            if ((!live && (st.done || img != null)) || (live && img == null && st.done)) ArtPlaceholder(item, Modifier.fillMaxSize())
+            if ((!live && (st.done || img != null)) || (live && img == null && st.done)) ArtPlaceholder(item, Modifier.fillMaxSize(), title = displayTitle)
             if (img != null) ArtImage(
-                img, item.title,
+                img, displayTitle,
                 if (live) Modifier.fillMaxSize().padding(20.dp) else Modifier.fillMaxSize(),
                 contentScale = if (live) ContentScale.Fit else ContentScale.Crop
             )
@@ -212,7 +213,7 @@ fun PosterCard(
                 }
             }
         }
-        Text(raw = true, text = ShowName.of(item.title), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = titleLines,
+        Text(raw = true, text = displayTitle, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = titleLines,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
         val sub = subtitle ?: when (item.kind) {
             Kind.SERIES -> seriesInfo(item)
@@ -226,6 +227,7 @@ fun PosterCard(
 @Composable
 fun LiveCard(item: Item, onClick: () -> Unit, modifier: Modifier = Modifier, onLong: (() -> Unit)? = null, nowTitle: String? = null, progress: Float? = null) {
     val ctx = LocalContext.current
+    val displayTitle = ShowName.of(item.title)
     var f by remember { mutableStateOf(false) }
     val s by animateFloatAsState(if (f) focusScale(1.08f) else 1f, label = "live")
     val border by animateColorAsState(if (f) Accent2 else Color.Transparent, label = "lborder")
@@ -245,8 +247,8 @@ fun LiveCard(item: Item, onClick: () -> Unit, modifier: Modifier = Modifier, onL
                 .background(Brush.linearGradient(listOf(colorFor(item).copy(alpha = .8f), Surf2))),
             contentAlignment = Alignment.Center
         ) {
-            if (item.logo != null) ArtImage(item.logo, item.title, Modifier.fillMaxSize().padding(20.dp), contentScale = ContentScale.Fit)
-            else Text(raw = true, text = ShowName.of(item.title).take(2).uppercase(), color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
+            if (item.logo != null) ArtImage(item.logo, displayTitle, Modifier.fillMaxSize().padding(20.dp), contentScale = ContentScale.Fit)
+            else Text(raw = true, text = displayTitle.take(2).uppercase(), color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
             Text("LIVE", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.TopStart).padding(10.dp).clip(RoundedCornerShape(DS.RadiusXs))
                     .background(Color(0xFFFF3B5C)).padding(horizontal = 7.dp, vertical = 2.dp))
@@ -255,7 +257,7 @@ fun LiveCard(item: Item, onClick: () -> Unit, modifier: Modifier = Modifier, onL
             if (DeadLinks.isDead(item.url)) AppIcon(AIcon.Warning, DS.Gold, Modifier.align(Alignment.BottomEnd).padding(8.dp), 20.dp)
         }
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Text(raw = true, text = ShowName.of(item.title), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(raw = true, text = displayTitle, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             // Search (T-051b): the running show and a progress bar; otherwise the channel group
             if (nowTitle != null) Text(raw = true, text = nowTitle, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             else Text(raw = true, text = ShowName.of(item.group), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

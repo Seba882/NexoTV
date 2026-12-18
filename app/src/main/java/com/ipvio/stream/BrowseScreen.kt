@@ -537,6 +537,9 @@ var restoreIdx by remember { mutableIntStateOf(state.focused) }
                     val ncols = if (land) intArrayOf(8, 6, 5)[General.cardSize.coerceIn(0, 2)] else if (General.perRow > 0) General.perRow else intArrayOf(10, 8, 6)[General.cardSize.coerceIn(0, 2)]
                     val gap = if (land) g.gap else g.posterGap
                     val cardW = (maxWidth - gap * (ncols - 1)) / ncols
+                    if (!inFilters && !inSidebar) PrefetchTitleLogos(list, state.focused, includeFocus = true) {
+                        if (gridState.isScrollInProgress) emptyList() else gridState.layoutInfo.visibleItemsInfo.map { it.index }
+                    }
                     Box(Modifier.fillMaxSize()) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(ncols),
@@ -631,6 +634,9 @@ private fun CinemaView(
         val peekY = rowH - dpx(24)                       // the detail screen reaches this far under the row
         var cur by remember(jumpTick) { mutableIntStateOf(state.focused.coerceIn(0, maxOf(list.lastIndex, 0))) }
         var open by remember { mutableStateOf(false) }
+        if (!open) PrefetchTitleLogos(list, cur) {
+            if (rowState.isScrollInProgress) emptyList() else rowState.layoutInfo.visibleItemsInfo.map { it.index }
+        }
         val t by animateFloatAsState(
             if (open) 1f else 0f,
             if (Look.motion == 0) snap() else tween(if (Look.motion == 1) 300 else 480, easing = androidx.compose.animation.core.FastOutSlowInEasing),

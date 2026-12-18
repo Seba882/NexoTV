@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Prefetch a few nearby title logos after scrolling stops. Keep the title readable while an image loads or if it fails.
+- Apply display-name settings to search headings, suggestions and poster placeholders. Stop collecting suggestions after three distinct titles.
 - Returning from a title reuses movie filters and sorting until the catalogue or selection changes.
 - Browsing films no longer retains empty progress records. A memory trim discards pending cache writes.
 - Moving to another preview cancels obsolete Filmweb requests. Different titles can load independently.

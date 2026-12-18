@@ -34,13 +34,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 
 /*
  * Round 17b – "Cinematic Remake" of the home screen (design "IPVIO Cinematic Remake", picture 1):
@@ -161,17 +159,9 @@ fun BillboardInfo(item: Item, modifier: Modifier = Modifier) {
             qualityOf(c)?.let { Kicker(it.uppercase()) }
             // The info block must fit into the space above the selected row: title always single-line (long titles smaller),
             // description at most two lines. Otherwise it runs into the row title.
-            val tsz = if (c.title.length <= 24) 84 else if (c.title.length <= 34) 66 else 54
-            // Title logo from TMDB (like on the detail page); the text title stays as fallback when there is none
-            val logoUrl = m?.logo?.takeIf { General.titleLogo }?.let { "https://image.tmdb.org/t/p/w500$it" }
-            var logoFailed by remember(logoUrl) { mutableStateOf(false) }
-            if (logoUrl != null && !logoFailed) {
-                AsyncImage(logoUrl, ShowName.of(c.title), Modifier.height(dpx(96)).widthIn(max = dpx(560)),
-                    contentScale = ContentScale.Fit, alignment = Alignment.CenterStart, onError = { logoFailed = true })
-            } else Text(
-                raw = true, text = ShowName.of(c.title), color = Tok.TextHi, fontSize = spx(tsz), lineHeight = spx(84),
-                fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.5).sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
+            val title = ShowName.of(c.title)
+            val tsz = if (title.length <= 24) 84 else if (title.length <= 34) 66 else 54
+            CatalogueTitle(title, MetaRepo.titleLogo(m), tsz, dpx(560), dpx(96), lines = 1, lineHeight = 84)
             HeroMetaLine(c, visibleMeta, filmwebRating = filmwebRating)
             visibleMeta?.overview?.takeIf { it.isNotBlank() }?.let {
                 Text(raw = true, text = TitleText.short(it, 170), color = Tok.TextMid, fontSize = spx(20), lineHeight = spx(29), maxLines = 2, overflow = TextOverflow.Ellipsis)

@@ -632,6 +632,9 @@ fun CardRow(
         // If the row has focus, the other
         // cards step back (LocalRowFocus); sideways the calm scrolling (SmoothSpec) applies, not the holding of the home screen.
         var rowFocused by remember { mutableStateOf(false) }
+        if (rowFocused && !live) PrefetchTitleLogos(shownList, cur) {
+            if (state.isScrollInProgress) emptyList() else state.layoutInfo.visibleItemsInfo.map { it.index }
+        }
         Box(Modifier.onFocusChanged { rowFocused = it.hasFocus }) {
         CompositionLocalProvider(LocalRowFocus provides rowFocused, androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides SmoothSpec) {
         LazyRow(

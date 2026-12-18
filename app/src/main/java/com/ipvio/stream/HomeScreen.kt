@@ -1247,6 +1247,11 @@ private fun Hero(
         while (featured.size > 1 && General.heroSec > 0) { delay(General.heroSec * 1000L); if (!Billboard.active) idx = (idx + 1) % featured.size }
     }
     val item = featured[idx.coerceIn(0, featured.lastIndex)]
+    if (featured.size > 1 && General.heroSec > 0) {
+        PrefetchTitleLogos(featured, idx) {
+            if (Billboard.active) emptyList() else listOf((idx + 1) % featured.size)
+        }
+    }
 
     // Picture across the full width (also behind the header), faded into the background at the left and bottom.
     // Round 14: without arrows; the description has more width (up to about the middle of the picture) and is no longer cut off (max. 250 characters).
@@ -1282,16 +1287,7 @@ private fun Hero(
                 Column(verticalArrangement = Arrangement.spacedBy(dpx(if (home) 10 else 8))) {
                     // Only the picture quality: the filter above already says movie or series
                     qualityOf(c)?.let { Kicker(it.uppercase()) }
-                    // Title logo from TMDB (like on the detail page); the text title stays as fallback when there is none
-                    val logoUrl = m?.logo?.takeIf { General.titleLogo }?.let { u -> "https://image.tmdb.org/t/p/w500$u" }
-                    var logoFailed by remember(logoUrl) { mutableStateOf(false) }
-                    if (logoUrl != null && !logoFailed) {
-                        coil.compose.AsyncImage(logoUrl, ShowName.of(c.title), Modifier.height(dpx(if (home) 104 else 92)).widthIn(max = dpx(620)),
-                            contentScale = androidx.compose.ui.layout.ContentScale.Fit, alignment = Alignment.CenterStart, onError = { logoFailed = true })
-                    } else Text(
-                        raw = true, text = ShowName.of(c.title), color = Tok.TextHi, fontSize = spx(if (home) 80 else 72), lineHeight = spx(if (home) 80 else 72),
-                        fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.5).sp, maxLines = 2, overflow = TextOverflow.Ellipsis
-                    )
+                    CatalogueTitle(ShowName.of(c.title), MetaRepo.titleLogo(m), if (home) 80 else 72, dpx(620), dpx(if (home) 104 else 92))
                     HeroMetaLine(c, visibleMeta, dots = !home, filmwebRating = filmwebRating, showRatings = true)
                     visibleMeta?.overview?.takeIf { it.isNotBlank() }?.let {
                         Text(raw = true, text = TitleText.short(it, 250), color = Tok.TextMid, fontSize = spx(19), lineHeight = spx(27), maxLines = 3)
