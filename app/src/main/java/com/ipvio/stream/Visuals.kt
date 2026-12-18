@@ -61,17 +61,17 @@ private fun iconOf(k: Kind) = when (k) { Kind.LIVE -> AIcon.Live; Kind.SERIES ->
  * and the title at the bottom. Lies under the image – if the image does not load, it stays visible.
  */
 @Composable
-fun ArtPlaceholder(item: Item, modifier: Modifier = Modifier, showTitle: Boolean = true) {
+fun ArtPlaceholder(item: Item, modifier: Modifier = Modifier, showTitle: Boolean = true, title: String = ShowName.of(item.title)) {
     // Round 17c: slim (without BoxWithConstraints, which was expensive in long rows); fixed, small sizes
     val base = colorFor(item)
     Box(modifier.background(Brush.linearGradient(listOf(lerp(base, Color.Black, 0.15f), lerp(Look.bg, base, 0.22f), Look.bg)))) {
         Text(
-            raw = true, text = initialsOf(item.title), color = Color.White.copy(alpha = 0.14f), fontSize = spx(54),
+            raw = true, text = initialsOf(title), color = Color.White.copy(alpha = 0.14f), fontSize = spx(54),
             fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.align(Alignment.Center)
         )
         AppIcon(iconOf(item.kind), Color.White.copy(alpha = 0.55f), Modifier.align(Alignment.TopEnd).padding(dpx(10)), size = dpx(20))
         if (showTitle) Text(
-            raw = true, text = item.title, color = Tok.TextHi, fontSize = spx(16),
+            raw = true, text = title, color = Tok.TextHi, fontSize = spx(16),
             fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.align(Alignment.BottomStart).padding(dpx(12))
         )

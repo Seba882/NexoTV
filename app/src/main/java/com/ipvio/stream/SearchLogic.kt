@@ -1,5 +1,15 @@
 package com.ipvio.stream
 
+/** Keep the first hit for each displayed name. Stop once the suggestion panel is full. */
+internal fun titleSuggestions(
+    movies: List<Item>, series: List<Item>, live: List<Item>, clean: (String) -> String
+): List<Pair<Item, String>> = sequenceOf(movies, series, live)
+    .flatMap { it.asSequence() }
+    .map { it to clean(it.title) }
+    .distinctBy { it.second.lowercase() }
+    .take(3)
+    .toList()
+
 /** Search index: title lowercased once and without accents/special characters so "Amelie" also finds "Amélie". */
 class SearchIndex(val all: List<Item>) {
     val keys: Array<String> = Array(all.size) { norm(all[it].title) }

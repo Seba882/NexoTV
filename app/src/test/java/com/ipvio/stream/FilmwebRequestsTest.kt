@@ -32,7 +32,7 @@ class FilmwebRequestsTest {
         val pending = object : Call by delegate {
             override fun enqueue(responseCallback: Callback) = Unit
         }
-        val request = launch(start = CoroutineStart.UNDISPATCHED) { pending.readFilmwebResponse() }
+        val request = launch(start = CoroutineStart.UNDISPATCHED) { pending.readPreviewResponse() }
         request.cancelAndJoin()
         assertTrue(delegate.isCanceled())
     }

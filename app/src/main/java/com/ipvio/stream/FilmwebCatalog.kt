@@ -97,7 +97,7 @@ object FilmwebCatalog {
             val request = Request.Builder().url(address).header("Accept", accept).header("Accept-Language", "pl-PL,pl;q=0.9").build()
             val call = client.newCall(request)
             call.timeout().timeout(remaining, TimeUnit.MILLISECONDS)
-            val response = call.readFilmwebResponse() ?: return null
+            val response = call.readPreviewResponse() ?: return null
             val location = response.redirect ?: return response.body
             address = address.resolve(location) ?: return null
         }

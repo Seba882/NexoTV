@@ -6,6 +6,37 @@ import org.junit.Assert.assertSame
 import org.junit.Test
 
 class SearchLogicTest {
+    @Test fun cleanedSuggestionsKeepOriginalHitsAndStopAtThreeNames() {
+        val hits = listOf("D+ | Vaiana", "NF - Vaiana", "D+ | VAiAna", "Vaiana 2", "Ocean", "Other")
+            .mapIndexed { i, title -> item(i.toString(), Kind.MOVIE, title) }
+        var reads = 0
+        val previous = LangTagLogic.providerTags
+        try {
+            ProviderTags.apply("D+")
+            val rows = titleSuggestions(hits, emptyList(), emptyList()) {
+                reads++
+                LangTagLogic.stripLeadingTag(it)
+            }
+            assertEquals(listOf("Vaiana", "Vaiana 2", "Ocean"), rows.map { it.second })
+            assertSame(hits[0], rows[0].first)
+            assertEquals(5, reads)
+            assertSame(hits[0], SearchIndex(hits).find(rows[0].second).first.first())
+            assertSame(hits[0], SearchIndex(hits).find("D+").first.first())
+        } finally { LangTagLogic.providerTags = previous }
+    }
+
+    @Test fun suggestionsFollowCustomRemovalOrShowUnmodifiedTitles() {
+        val film = item("a", Kind.MOVIE, "D+ | Film")
+        val series = item("b", Kind.SERIES, "IT – Welcome to Derry")
+        val live = item("c", Kind.LIVE, "PL: TVN")
+        val entries = NameCleanLogic.parse("D+")
+        val cleaned = titleSuggestions(listOf(film), listOf(series), listOf(live)) {
+            LangTagLogic.stripLeadingTag(NameCleanLogic.apply(it, entries))
+        }
+        assertEquals(listOf("Film", series.title, "TVN"), cleaned.map { it.second })
+        assertEquals(film.title, titleSuggestions(listOf(film), emptyList(), emptyList()) { it }.single().second)
+    }
+
     private fun item(id: String, k: Kind, t: String) = Item(id, k, t, null, "u$id", null, "g")
     private val idx = SearchIndex(listOf(
         item("1", Kind.MOVIE, "Die fabelhafte Welt der Amélie"),

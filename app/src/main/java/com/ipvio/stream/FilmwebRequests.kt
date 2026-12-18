@@ -27,10 +27,10 @@ internal class TitleLocks {
     }
 }
 
-internal data class FilmwebResponse(val body: String?, val redirect: String?)
+internal data class PreviewResponse(val body: String?, val redirect: String?)
 
 /** Keep cancellation attached through the body read, even if the server has already sent headers. */
-internal suspend fun Call.readFilmwebResponse(): FilmwebResponse? = suspendCancellableCoroutine { pending ->
+internal suspend fun Call.readPreviewResponse(): PreviewResponse? = suspendCancellableCoroutine { pending ->
     pending.invokeOnCancellation { cancel() }
     enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) = pending.resume(null)
@@ -39,8 +39,8 @@ internal suspend fun Call.readFilmwebResponse(): FilmwebResponse? = suspendCance
             val result = try {
                 response.use {
                     when {
-                        it.isRedirect -> FilmwebResponse(null, it.header("Location"))
-                        it.isSuccessful -> FilmwebResponse(it.peekBody(1024L * 1024).string(), null)
+                        it.isRedirect -> PreviewResponse(null, it.header("Location"))
+                        it.isSuccessful -> PreviewResponse(it.peekBody(1024L * 1024).string(), null)
                         else -> null
                     }
                 }

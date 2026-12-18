@@ -87,7 +87,7 @@ object RemoteHub {
         return r
     }
 
-    private fun itemJson(i: Item) = RemoteLogic.item(i.id, i.title, i.year, qualityOf(i), i.group)
+    private fun itemJson(i: Item) = RemoteLogic.item(i.id, ShowName.of(i.title), i.year, qualityOf(i), ShowName.of(i.group))
 
     /** Live channel for the phone: like [itemJson] plus favorite flag and the running show (from the loaded XMLTV, no network). */
     private fun liveJson(i: Item): String {
@@ -125,7 +125,7 @@ object RemoteHub {
                     runBlocking { withTimeoutOrNull(9_000) { need.map { async { Epg.now(it) } }.awaitAll() } }
                 }
                 for (c in xt) for (e in Epg.peek(c).orEmpty()) if (ProgSearchLogic.matches(e.title, text)) hits.add(ProgSearchLogic.Hit(c.id, c.title, e.title, e.start, e.end))
-                RemoteLogic.arr(ProgSearchLogic.select(hits, System.currentTimeMillis() / 1000, mode).map { RemoteLogic.prog(it.channelId, it.channel, it.title, it.start, it.end) })
+                RemoteLogic.arr(ProgSearchLogic.select(hits, System.currentTimeMillis() / 1000, mode).map { RemoteLogic.prog(it.channelId, ShowName.of(it.channel), it.title, it.start, it.end) })
             }
             "resume" -> {
                 val byId = all.associateBy { it.id }

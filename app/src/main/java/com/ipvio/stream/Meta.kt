@@ -344,7 +344,32 @@ object MetaRepo {
     }
     private fun key(i: Item) = i.mk
     /** When memory is tight: empty the cache in working memory (data still lies on the device). */
-    fun trim() { synchronized(mem) { mem.clear() }; seasons.clear() }
+    fun trim() { synchronized(mem) { mem.clear() }; seasons.clear(); previewLogos.clear() }
+
+    // Only paths, never bitmaps. Basic poster data lacks the logo until the title has been opened.
+    private val previewLogos = PreviewLogoPaths()
+    internal fun titleLogo(m: Meta?): String? = m?.let { previewLogos.path(it, Lang.code()) }
+
+    internal suspend fun preloadLogoPath(m: Meta): String? {
+        val lang = Lang.code()
+        if (!enabled() || !previewLogos.needsLookup(m, lang)) return previewLogos.path(m, lang)
+        val type = if (m.isTv) "tv" else "movie"
+        val url = "https://api.themoviedb.org/3/$type/${m.tmdbId}/images?api_key=${Config.TMDB_KEY}&include_image_language=$lang,en,null"
+        val body = validationClient.newCall(Request.Builder().url(url).build()).readPreviewResponse()?.body ?: return null
+        val path = withContext(Dispatchers.Default) {
+            val obj = runCatching { JSONObject(body) }.getOrNull()
+            val logos = obj?.optJSONArray("logos") ?: return@withContext null
+            if (obj.optInt("id") != m.tmdbId) return@withContext null
+            logoFrom(logos, lang).orEmpty()
+        } ?: return null
+        previewLogos.put(m, lang, path)
+        return path.ifBlank { null }
+    }
+
+    private fun logoFrom(logos: org.json.JSONArray?, language: String): String? =
+        TmdbExtraLogic.pickLogo((0 until (logos?.length() ?: 0)).mapNotNull { x ->
+            logos?.optJSONObject(x)?.let { l -> TmdbExtraLogic.Logo(l.optString("file_path"), l.str("iso_639_1")?.takeUnless { it == "null" }, l.optDouble("vote_average", 0.0)) }
+        }, language)
 
     fun cached(i: Item): Meta? = key(i).let { k ->
         val m = memGet(k) ?: slim[k] ?: (if (!enabled() || k in misses) provMem["P|$k"] else null)
@@ -824,10 +849,7 @@ object MetaRepo {
             val kwJ = o.optJSONObject("keywords")?.let { it.optJSONArray("keywords") ?: it.optJSONArray("results") }
             val kw = TmdbExtraLogic.keywords((0 until (kwJ?.length() ?: 0)).mapNotNull { kwJ?.optJSONObject(it)?.optString("name") })
             val col = o.optJSONObject("belongs_to_collection")
-            val logosJ = o.optJSONObject("images")?.optJSONArray("logos")
-            val logo = TmdbExtraLogic.pickLogo((0 until (logosJ?.length() ?: 0)).mapNotNull { x ->
-                logosJ?.optJSONObject(x)?.let { l -> TmdbExtraLogic.Logo(l.optString("file_path"), l.optString("iso_639_1").takeIf { it.isNotBlank() && it != "null" }, l.optDouble("vote_average", 0.0)) }
-            }, Lang.code())
+            val logo = logoFrom(o.optJSONObject("images")?.optJSONArray("logos"), Lang.code())
             var ov = o.str("overview")?.takeIf { it.isNotBlank() }
             if (ov == null && Lang.code() != "en") {
                 // TMDB has no text in this language: fetch the English text as a fallback (never keep the text of another language)

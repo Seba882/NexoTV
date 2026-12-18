@@ -291,9 +291,13 @@ fun SearchScreen(
         else -> "rm"
     }
     val rowOrder = listOf(bestKey) + listOf("rm", "rs", "rl", "sp", "pe").filter { it != bestKey }
-    // Suggestions: titles of the hits that match the typed text
-    val suggItems = remember(rm0, rs0, rl0, q, searching) {
-        if (q.length < 2 || searching) emptyList() else (rm0 + rs0 + rl0).distinctBy { it.title }.take(3)
+    // Keep provider names in the index. Only the displayed and inserted suggestion is cleaned.
+    val titleRows by androidx.compose.runtime.key(q, searching) {
+        produceState<List<Pair<Item, String>>>(emptyList(), CatalogueInput(found), General.removeTexts, General.hidePrefix, General.ownTags) {
+            if (q.length >= 2 && !searching) value = withContext(Dispatchers.Default) {
+                titleSuggestions(rm0, rs0, rl0, ShowName::of)
+            }
+        }
     }
     val selectedEmpty = when (fl) {
         1 -> rm.isEmpty()
@@ -354,13 +358,12 @@ fun SearchScreen(
                     if (SearchState.query.isNotBlank()) {
                         Text(Lang.tr("Vorschläge"), color = Muted, fontSize = skf(20), fontWeight = FontWeight.Bold, raw = true)
                         // Up to 4 rows: titles of the hits first, then completions of the word being typed
-                        val titleRows = suggItems.take(4)
                         val wordRows = sugg.map { WordSuggest.apply(SearchState.query, it) }
-                            .filter { w -> titleRows.none { it.title.equals(w.trim(), ignoreCase = true) } }
+                            .filter { w -> titleRows.none { it.second.equals(w.trim(), ignoreCase = true) } }
                             .distinct().take(4 - titleRows.size)
-                        titleRows.forEachIndexed { i, item ->
-                            SuggestionRow(item.title, suggestLabel(item), q, if (i == 0) Modifier.focusRequester(firstSugg) else Modifier) {
-                                SearchState.query = item.title.take(60)
+                        titleRows.forEachIndexed { i, (item, title) ->
+                            SuggestionRow(title, suggestLabel(item), q, if (i == 0) Modifier.focusRequester(firstSugg) else Modifier) {
+                                SearchState.query = title.take(60)
                                 runCatching { ContentFocus.req.requestFocus() }
                             }
                         }
@@ -790,6 +793,7 @@ private fun SportCard(c: HitCard, onClick: () -> Unit, modifier: Modifier) {
     val s by animateFloatAsState(if (f) focusScale(1.04f) else 1f, label = "sportcard")
     val shape = RoundedCornerShape(DS.RadiusM)
     val p = c.program
+    val channel = ShowName.of(c.item.title)
     Column(
         modifier.graphicsLayer { scaleX = s; scaleY = s }.focusGlow(f, shape).clip(shape).background(Surf)
             .border(DS.FocusBorder, if (f) Accent2 else Surf2, shape)
@@ -801,13 +805,13 @@ private fun SportCard(c: HitCard, onClick: () -> Unit, modifier: Modifier) {
                 .background(Brush.linearGradient(listOf(colorFor(c.item).copy(alpha = .8f), Surf2)))
                 .padding(12.dp)
         ) {
-            Text(raw = true, text = c.item.group.ifBlank { c.item.title }, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            Text(raw = true, text = ShowName.of(c.item.group).ifBlank { channel }, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                 maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.TopStart))
         }
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Text(raw = true, text = p?.title ?: c.item.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+            Text(raw = true, text = p?.title ?: channel, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            Text(raw = true, text = (if (p != null) hhmm(p.start) + " – " + hhmm(p.end) + "  ·  " else "") + c.item.title, color = Muted, fontSize = 13.sp,
+            Text(raw = true, text = (if (p != null) hhmm(p.start) + " – " + hhmm(p.end) + "  ·  " else "") + channel, color = Muted, fontSize = 13.sp,
                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
     }
@@ -994,15 +998,16 @@ private fun SearchHeroInfo(item: Item?, modifier: Modifier) {
                 }
                 qualityOf(item)?.let { Text(it.uppercase(), color = Tok.TextMid, fontSize = skf(20), maxLines = 1, raw = true) }
             }
+            val title = ShowName.of(item.title)
             Text(
-                raw = true, text = item.title, color = Tok.TextHi,
-                fontSize = skf(if (item.title.length <= 28) 72 else if (item.title.length <= 40) 60 else 50), lineHeight = skf(80),
+                raw = true, text = title, color = Tok.TextHi,
+                fontSize = skf(if (title.length <= 28) 72 else if (title.length <= 40) 60 else 50), lineHeight = skf(80),
                 fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
             if (item.kind != Kind.LIVE) HeroMetaLine(item, m, dots = false)
             val body = when {
                 item.kind == Kind.LIVE && nowE != null -> hhmm(nowE.start) + " – " + hhmm(nowE.end) + "  ·  " + nowE.title
-                item.kind == Kind.LIVE -> item.group
+                item.kind == Kind.LIVE -> ShowName.of(item.group)
                 else -> m?.overview.orEmpty()
             }
             if (body.isNotBlank()) Text(raw = true, text = TitleText.short(body, 220), color = Tok.TextMid, fontSize = skf(22), lineHeight = skf(33),
