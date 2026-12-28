@@ -920,6 +920,7 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                     saveProgress()
                 }
                 Lifecycle.Event.ON_RESUME -> {
+                    if ((findActivity(ctx) as? MainActivity)?.hdmiReturn == true) resumeAfter = false
                     // Return from standby/other app: if the player hangs after an error, reconnect
                     if (player.playerError != null && resumeAfter) { retries = 0; player.prepare() }
                     if (resumeAfter) {

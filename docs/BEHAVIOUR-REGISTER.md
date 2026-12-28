@@ -449,11 +449,12 @@ Format used by `behaviour-check.sh`: one line `- Marker: \`text\` in \`path\`` p
 - Marker: `val label = exitLabel(info.reason, info.status, info.pss, info.rss)` in `app/src/main/java/com/ipvio/stream/Mem.kt`
 - Test steps: open All channels from the guide and the player overlay with quality bundling enabled. Scroll rapidly, then check the programme for the final focused row and verify quality selection. Restart after a controlled process signal on an isolated emulator and inspect the report.
 
-### B-056 TV standby and full Android startup (T-110)
+### B-056 TV standby and full Android startup (T-110, T-114)
 
-- Expected: full Android startup and standby wake have separate settings. Standby wake can open NexoTV when its TV process receives an off/on transition and has permission for the background launch. The option defaults off and resetting General removes it.
-- Marker: `ContextCompat.registerReceiver(app, wake, filter, ContextCompat.RECEIVER_NOT_EXPORTED)` in `app/src/main/java/com/ipvio/stream/TvWakeStart.kt`
-- Test steps: enable Open after waking from standby on Android TV and grant overlay permission. Open NexoTV, press Home, put the device to sleep and wake it. Repeat with the setting disabled, then with permission denied. For the full-start setting, use Restart in device settings.
+- Expected: full Android startup and standby remain separate, default-off choices. Fire TV listens for screen wakes and sustained HDMI reconnections in a small foreground service with a notification while standby wake and the required permission are enabled. The service runs separately so the catalogue process can exit. Turning the setting off or resetting General stops it. An app update can rearm the listener without opening the UI.
+- Marker: `ContextCompat.registerReceiver(app, wake, filter, ContextCompat.RECEIVER_NOT_EXPORTED)` in `app/src/main/java/com/ipvio/stream/TvWakeMonitor.kt`
+- Marker: `android:process=":wake"` in `app/src/main/AndroidManifest.xml`
+- Test steps: grant the overlay permission, enable standby wake and go Home. Sleep and wake the device. Repeat with the setting off and with permission denied. On Fire TV, check after the catalogue process exits and after updating the app. Turn off the television for at least four seconds, then turn it on. If the device reports an HDMI reconnection, check the app opens once and does not resume playback for an HDMI-only change. Check the last auto-start event in Diagnostics. Use Restart for the full-start setting.
 
 ### B-057 Sanitised ANR source locations (T-110)
 

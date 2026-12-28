@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- Fire TV can keep listening for standby and HDMI wake events after Android frees the catalogue process. The existing standby setting controls the service and its notification.
+- TV startup now waits briefly for the launcher and records its last result in Diagnostics.
+
 ## 1.5.9 (versionCode 45)
 - Reuse movie quality rankings across catalogue rebuilds and skip name matching when every film has a provider ID.
 - Prioritize the selected category preview over background counts. Open provider groups without waiting for automatic genres.

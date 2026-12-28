@@ -321,11 +321,22 @@ object General {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         val a = i.action
+        if (a == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            // Updating the APK ends the old listener. Re-arm it without launching the UI.
+            if (TvWakeStart.fireTv(c) && General.autoWakeEnabled(c)) {
+                TvWakeStart.update(c, enabled = true, fromBroadcast = true)
+            }
+            return
+        }
         if (a != Intent.ACTION_BOOT_COMPLETED && a != "android.intent.action.QUICKBOOT_POWERON") return
-        TvWakeStart.update(c, General.autoWakeEnabled(c))
+        TvWakeStart.update(c, General.autoWakeEnabled(c), fromBroadcast = true)
         // Reminders for shows: set the alarm again after the restart
         runCatching { Reminders.schedule(c) }
         if (!General.autoStartEnabled(c) && !Boomer.isOn(c)) return
+        if (TvWakeStart.supported(c)) {
+            TvWakeStart.request(c, TvWakeLogic.Source.BOOT, goAsync())
+            return
+        }
         try {
             c.startActivity(Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Exception) {

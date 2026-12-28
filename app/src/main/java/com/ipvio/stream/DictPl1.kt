@@ -330,6 +330,8 @@ Mit einer PIN lässt sich der Schutz nur nach Eingabe der PIN ändern. Die Erken
 Start¦Start
 Nach vollständigem Android-Start öffnen¦Otwieraj po pełnym uruchomieniu Androida
 Zum Testen wähle „Neu starten“ in den Geräteeinstellungen.¦Aby sprawdzić autostart, wybierz „Uruchom ponownie” w ustawieniach urządzenia.
+Autostart¦Autostart
+Fire TV meldet das Aufwachen oder die Rückkehr von HDMI. Ein Dienst mit Benachrichtigung wartet darauf. Auch ein Eingangswechsel kann die App öffnen.¦Usługa z powiadomieniem reaguje na wybudzenie Fire TV i powrót sygnału HDMI. Zmiana wejścia w telewizorze też może otworzyć aplikację.
 Nach Standby öffnen¦Otwieraj po wybudzeniu
 NexoTV kann sich öffnen, wenn das TV-Gerät das Aufwachen meldet und NexoTV noch im Hintergrund läuft.¦NexoTV może się otworzyć, jeśli urządzenie zgłosi wybudzenie, a aplikacja nadal działa w tle.
 Ab Android 10 braucht NexoTV dafür die Berechtigung „Über anderen Apps einblenden“. Ob sich die App öffnet, entscheidet das Gerät.¦Od Androida 10 NexoTV potrzebuje uprawnienia „Wyświetlanie nad innymi aplikacjami”. O otwarciu aplikacji decyduje urządzenie.
