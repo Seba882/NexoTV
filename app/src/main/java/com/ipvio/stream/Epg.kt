@@ -197,16 +197,28 @@ object Xmltv {
             }
             val context = currentCoroutineContext()
             suspend fun importSchedule(retry: Boolean): Boolean {
-                val map = HashMap<String, MutableList<EpgEntry>>()
+                val retention = XmltvRetention(System.currentTimeMillis() / 1000)
+                val map = retention.programmes
+                // The retry keeps its shortened guide intact. For a same-source reload, release the old
+                // full schedule only if the two generations start to crowd each other out.
+                var canCompact = !retry && published.key == key && !published.startup
+                fun compactPrevious() {
+                    if (!canCompact) return
+                    canCompact = false
+                    val old = published.schedule
+                    if (old.programmes.isEmpty()) return
+                    val fallback = retention.fallback(old.programmes) { context.ensureActive() }
+                    update(id, "Wird geladen …", Published(key, Schedule(fallback, old.redirects, old.matchedItems)))
+                }
+                if (Mem.heapTight(RETRY_HEAP_LIMIT)) compactPrevious()
                 val red = HashMap<String, String>()
                 val bi = HashMap<String, String>()
                 var err: String? = null
-                var truncated = false
                 EpgDescriptions.create(cacheDir).use { descriptions ->
                     for (u in all) {
                         context.ensureActive()
                         try {
-                            if (parse(u, wanted, map, past, chans, red, bi, descriptions)) truncated = true
+                            if (parse(u, wanted, retention, past, chans, red, bi, descriptions, ::compactPrevious)) break
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -215,9 +227,10 @@ object Xmltv {
                     }
                     context.ensureActive()
                     // Leave the shortened schedule and its descriptions available if the retry cannot replace it.
-                    if (retry && (truncated || err != null || map.isEmpty())) return truncated
+                    if (retry && (retention.shortened || err != null || map.isEmpty())) return retention.shortened
                     if (map.isNotEmpty()) descriptions?.publish()
                 }
+                val truncated = retention.shortened
                 if (map.isEmpty()) {
                     val message = if (published.startup) "Aktualisierung fehlgeschlagen. Gespeichertes TV-Programm wird angezeigt."
                         else "Keine Programmdaten erhalten (${err ?: "leer"})"
@@ -251,28 +264,21 @@ object Xmltv {
         }
     }
 
-    private const val MAX_PER_CHANNEL = 80
-
-    /** Keeps the first [cap] shows per channel: on memory shortage the depth goes, not the channels. */
-    private fun trim(out: MutableMap<String, MutableList<EpgEntry>>, cap: Int) {
-        for (l in out.values) if (l.size > cap) l.subList(cap, l.size).clear()
-    }
     private const val MAX_DESC = 400
 
     private fun shortDesc(d: String): String =
         if (d.length <= MAX_DESC) d else d.substring(0, d.lastIndexOf(' ', MAX_DESC).takeIf { it > MAX_DESC / 2 } ?: MAX_DESC) + " …"
 
     private suspend fun parse(
-        url: String, wantedIds: Set<String>, out: HashMap<String, MutableList<EpgEntry>>, past: Map<String, Int> = emptyMap(),
+        url: String, wantedIds: Set<String>, retention: XmltvRetention, past: Map<String, Int>,
         chans: List<EpgMatchLogic.Channel> = emptyList(), red: HashMap<String, String> = HashMap(), bi: HashMap<String, String> = HashMap(),
-        descriptions: EpgDescriptions?
+        descriptions: EpgDescriptions?, compactPrevious: () -> Unit
     ): Boolean {
         // T-067: the <channel> elements come before the programmes (XMLTV order); collected first, matched at the first programme
         val guide = HashMap<String, List<String>>()
         var wanted: Set<String> = wantedIds
         var matched = false
-        // Shows kept per channel; halved when memory gets tight, so every channel keeps at least the next hours
-        var cap = MAX_PER_CHANNEL
+        val context = currentCoroutineContext()
         client.newCall(Request.Builder().url(url).build()).execute().use { r ->
             if (!r.isSuccessful) throw PlaylistError("HTTP ${r.code}")
             var ins: InputStream = BufferedInputStream((r.body ?: throw PlaylistError("leer")).byteStream())
@@ -283,8 +289,8 @@ object Xmltv {
             if (b1 == 0x1f && b2 == 0x8b) ins = GZIPInputStream(ins)
             val p = Xml.newPullParser()
             p.setInput(ins, null)
-            val now = System.currentTimeMillis() / 1000
-            val pool = StringPool()
+            val now = retention.now
+            var pool = StringPool()
             var seen = 0
             var ev = p.eventType
             while (ev != XmlPullParser.END_DOCUMENT) {
@@ -315,10 +321,10 @@ object Xmltv {
                 }
                 if (ev == XmlPullParser.START_TAG && p.name == "programme") {
                     val ch = p.getAttributeValue(null, "channel")?.lowercase()?.takeIf(wanted::contains)
-                    val window = ch?.let {
-                        val archiveDays = past[it] ?: 0
-                        if ((out[it]?.size ?: 0) >= cap + archiveDays * 48) null
-                        else xmltvProgrammeTimes(p.getAttributeValue(null, "start"), p.getAttributeValue(null, "stop"), now, archiveDays)
+                    val archiveDays = ch?.let(past::get) ?: 0
+                    val window = ch?.let { channel ->
+                        xmltvProgrammeTimes(p.getAttributeValue(null, "start"), p.getAttributeValue(null, "stop"), now, archiveDays)
+                            ?.takeIf { retention.accepts(channel, it.first, it.second, archiveDays) }
                     }
                     var title = ""
                     var desc = ""
@@ -333,22 +339,23 @@ object Xmltv {
                     }
                     if (ch != null && window != null) {
                         val longDescription = if (desc.length > MAX_DESC) descriptions?.write(desc) else null
-                        out.getOrPut(ch) { ArrayList() }.add(EpgEntry(pool.of(title), shortDesc(desc), window.first, window.second, longDescription))
+                        retention.add(ch, EpgEntry(pool.of(title), shortDesc(desc), window.first, window.second, longDescription), archiveDays)
                     }
                     // Memory is getting tight: first keep fewer shows per channel (the next hours stay), only then stop.
                     // Before, parsing stopped at once and the channels further down in the file had no program at all.
                     if (++seen % 5000 == 0) {
-                        currentCoroutineContext().ensureActive()
+                        context.ensureActive()
                         if (Mem.heapTight(0.70)) {
-                            if (cap > 12) { cap = maxOf(12, cap / 2); trim(out, cap) }
-                            else return true
+                            compactPrevious()
+                            pool = StringPool()
+                            if (!retention.reduce { context.ensureActive() }) return true
                         }
                     }
                 }
                 ev = p.next()
             }
         }
-        return cap < MAX_PER_CHANNEL
+        return false
     }
 }
 

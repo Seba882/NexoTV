@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
@@ -98,27 +100,59 @@ class PivotSpec(private val pivot: Float, private val list: () -> androidx.compo
 
 /** Keep just the selected title composed when the TV cannot afford overlapping previews. */
 @Composable
-internal fun <T : Item?> CatalogueTransition(
+internal fun <T> CatalogueTransition(
     item: T, duration: Int, label: String, modifier: Modifier = Modifier, content: @Composable (T) -> Unit,
 ) {
     if (Look.motion == 0 || DevicePerf.singleCatalogueLayer) {
-        Box(modifier) { key(item?.id) { content(item) } }
+        Box(modifier) { key(if (item is Item) item.id else item) { content(item) } }
     } else {
         Crossfade(item, modifier = modifier, animationSpec = tween(duration), label = label, content = content)
     }
 }
 
-/** Full-screen background with the scene image of the title; without an image a gradient from the title color. */
+private data class BillboardData(
+    val item: Item, val meta: Meta?, val filmweb: FilmwebLogic.Preview?, val filmwebRating: Double?,
+)
+
+/**
+ * One producer per selection. Both fades retain the outgoing snapshot, but its requests are cancelled immediately.
+ * Updating a rating or trailer key in the current snapshot must not restart either fade.
+ */
 @Composable
-fun BillboardBackdrop(item: Item?, modifier: Modifier = Modifier, dim: Float = 0f, trailerOn: Boolean = false) {
+private fun rememberBillboard(item: Item?, details: Boolean): State<BillboardData>? {
+    if (item == null) return null
+    return key(item.id) {
+        val base = rememberMeta(item)
+        val meta = if (details) rememberFullMeta(item, base) else base
+        val year = meta?.year?.toIntOrNull() ?: item.year
+        val filmweb = rememberFilmwebPreview(item, year, dwellMs = 350)
+        val rating = if (details) rememberFilmwebRating(item, year, dwellMs = 350) else null
+        rememberUpdatedState(BillboardData(item, meta, filmweb, rating))
+    }
+}
+
+@Composable
+internal fun HomeBillboard(item: Item?, backdrop: Modifier, info: Modifier, trailerOn: Boolean) {
+    val preview = rememberBillboard(item, details = true)
+    BillboardPicture(preview, backdrop, 0f, trailerOn)
+    if (preview != null) BillboardInfo(preview, info)
+}
+
+/** Search only needs the background image. */
+@Composable
+fun BillboardBackdrop(item: Item?, modifier: Modifier = Modifier, dim: Float = 0f) {
+    BillboardPicture(rememberBillboard(item, details = false), modifier, dim, trailerOn = false)
+}
+
+@Composable
+private fun BillboardPicture(preview: State<BillboardData>?, modifier: Modifier, dim: Float, trailerOn: Boolean) {
     // While a trailer plays under the page (TrailerPreview), the background leaves a hole and the picture steps aside
     val hole = trailerOn && TrailerHole.rect != null
     Box(modifier.holeBackground(Bg)) {
         // 17c: calm picture (no constant zoom), medium image size (w780) instead of full resolution – saves memory and computing time
-        CatalogueTransition(item, 600, "bb") { it0 ->
-            if (it0 != null) {
-                val m = rememberMeta(it0)
-                val filmweb = rememberFilmwebPreview(it0, m?.year?.toIntOrNull() ?: it0.year, dwellMs = 350)
+        CatalogueTransition(preview, 600, "bb") { snapshot ->
+            if (snapshot != null) {
+                val (it0, m, filmweb) = snapshot.value
                 // Full-screen picture: the poster fallback keeps the card size w342 also with "Weak device" (T-070)
                 val sources = previewArtwork(filmweb, m?.backdrop?.let(::cardBackdrop), m?.poster?.let { DevicePerfLogic.cardPoster(it, false) })
                 PreviewArtwork(sources, Modifier.fillMaxSize().graphicsLayer { alpha = if (hole) 0f else 1f }) {
@@ -127,9 +161,9 @@ fun BillboardBackdrop(item: Item?, modifier: Modifier = Modifier, dim: Float = 0
             }
         }
         // Home screen option: the selected title's trailer after 2 s behind the picture (not for live channels)
-        if (trailerOn && item != null && item.kind != Kind.LIVE && !DemoMode.active) {
+        if (trailerOn && preview != null && preview.value.item.kind != Kind.LIVE && !DemoMode.active) {
+            val (item, m) = preview.value
             val selected by remember(item.id) { derivedStateOf { Billboard.cardFocus && Billboard.focused?.id == item.id } }
-            val m = rememberFullMeta(item, rememberMeta(item))
             TrailerPreview(item, m?.year?.toIntOrNull() ?: item.year, m?.trailerKey, active = selected, trailerLang = m?.trailerLang, blendIntoBackground = true,
                 modifier = Modifier.align(Alignment.TopEnd).fillMaxWidth(0.72f).aspectRatio(16f / 9f))
         }
@@ -147,12 +181,9 @@ fun BillboardBackdrop(item: Item?, modifier: Modifier = Modifier, dim: Float = 0
 
 /** Info about the selected title at the top left (like the big picture, but for every selected title). */
 @Composable
-fun BillboardInfo(item: Item, modifier: Modifier = Modifier) {
-    CatalogueTransition(item, 450, "bbi", modifier) { c ->
-        val m = rememberFullMeta(c, rememberMeta(c))
-        val year = m?.year?.toIntOrNull() ?: c.year
-        val filmweb = rememberFilmwebPreview(c, year, dwellMs = 350)
-        val filmwebRating = rememberFilmwebRating(c, year, dwellMs = 350)
+private fun BillboardInfo(preview: State<BillboardData>, modifier: Modifier) {
+    CatalogueTransition(preview, 450, "bbi", modifier) { snapshot ->
+        val (c, m, filmweb, filmwebRating) = snapshot.value
         val visibleMeta = filmwebPreviewMeta(filmweb, m, c.kind == Kind.SERIES)
         Column(Modifier.widthIn(max = dpx(980)), verticalArrangement = Arrangement.spacedBy(dpx(14))) {
             // Only the picture quality: the filter above already says movie or series

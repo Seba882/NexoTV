@@ -71,7 +71,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -186,24 +188,33 @@ fun Guide(
     val cats = remember(visibleList, visible, bundleOn, favs, channelLists, hidden, AppSettings.ipvioFilter, LiveSettings.genres, CatOrder.version) {
         guideCategories(visibleList, visible, bundleOn, favs, channelLists, hidden)
     }
-    val categories = remember(cats, recent, bundleOn) {
-        // Keep regular category bundles while the short history changes.
+    var categoryKey by remember { mutableStateOf(position?.categoryKey) }
+    val polsatBox = preparedPolsatBox(visible, hidden)
+    // Keep the saved position while the lineup is pending. Only a completed empty result falls back.
+    val waitingForPolsat = categoryKey == PolsatBoxOrder.KEY && polsatBox == null
+    val lineup = remember(polsatBox, waitingForPolsat, bundleOn) {
+        if (waitingForPolsat || !polsatBox.isNullOrEmpty())
+            GuideCat(PolsatBoxOrder.KEY, PolsatBoxOrder.LABEL, polsatBox.orEmpty(), AIcon.Grid, bundleOn)
+        else null
+    }
+    val recentCat = remember(recent, bundleOn) {
+        GuideCat(GuidePosition.RECENT, "Zuletzt geschaut", recent, AIcon.History, bundleOn)
+    }
+    val categories = remember(cats, recentCat, lineup) {
+        // Keep regular categories and their in-flight grouping when the lineup or history changes.
         cats.takeWhile { it.key == "current" || it.key == GuidePosition.ALL } +
-            GuideCat(GuidePosition.RECENT, "Zuletzt geschaut", recent, AIcon.History, bundleOn) +
+            listOfNotNull(recentCat, lineup) +
             cats.dropWhile { it.key == "current" || it.key == GuidePosition.ALL }
     }
-    var categoryKey by remember { mutableStateOf(position?.categoryKey) }
     val catIdx = remember(categories, categoryKey) { guideIndex(categories, categoryKey, GuideCat::key) }
     val selected = categories[catIdx]
     val selectedKey = selected.key
-    val selection = preparedGuideCategory(selected)
+    val selection = if (waitingForPolsat) null else preparedGuideCategory(selected)
     val shown = selection?.list.orEmpty()
     val variants = selection?.variants.orEmpty()
-    var enterRows by remember { mutableStateOf(standalone) }
+    var enterRows by remember { mutableStateOf(standalone || selection == null) }
     val catState = rememberLazyListState(maxOf(catIdx - 1, 0))
-    val categoryKeys = remember(categories) { categories.map { it.key } }
-    val categoryFocus = remember(categoryKeys) { List(categoryKeys.size) { FocusRequester() } }
-    val catReq = if (selection != null && shown.isEmpty() && standalone) focus else categoryFocus[catIdx]
+    val catReq = if (selection != null && shown.isEmpty() && standalone) focus else selected.focus
     val idx = remember(shown, variants, restoreChannel) {
         if (restoreChannel.isEmpty()) 0
         else shown.indexOfFirst { it.id == restoreChannel || variants[it.id].orEmpty().any { option -> option.id == restoreChannel } }.coerceAtLeast(0)
@@ -446,7 +457,7 @@ fun Guide(
                         val target = GuideWrapLogic.wrapTarget(catIdx, categories.size, event.key == Key.DirectionDown) ?: return@onPreviewKeyEvent false
                         jumpScope.launch {
                             catState.scrollToItem(target)
-                            focusSoon(360) { request(categoryFocus[target]) }
+                            focusSoon(360) { request(categories[target].focus) }
                         }
                         true
                     },
@@ -455,7 +466,7 @@ fun Guide(
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 itemsIndexed(categories, key = { _, c -> c.key }) { ci, c ->
-                    val req = if (ci == catIdx) catReq else categoryFocus[ci]
+                    val req = if (ci == catIdx) catReq else c.focus
                     val count = if (ci == catIdx) selection?.list?.size else c.cached()?.list?.size
                     GuideCatRow(c, ci == catIdx, count, Modifier.focusRequester(req),
                         onFocus = { inCats = true; inBlock = false; enterRows = false; categoryKey = c.key }, onLeft = onClose) {
@@ -576,6 +587,7 @@ private val BlockLine = Color(0xFF2A2F3B)
 
 /** A category on the left in the TV guide. */
 private class GuideCat(val key: String, val name: String, private val channels: List<Item>, val icon: AIcon?, bundleOn: Boolean) {
+    val focus = FocusRequester()
     private val ungrouped = LiveBundleLogic.Result(channels, emptyMap())
     private val needsBundle = bundleOn && channels.size > 1
     val channelCount get() = channels.size
@@ -585,8 +597,10 @@ private class GuideCat(val key: String, val name: String, private val channels: 
     fun cached(): LiveBundleLogic.Result? =
         if (needsBundle) prepared ?: LiveBundleLogic.cachedBundle(channels) else ungrouped
 
-    fun prepare(): LiveBundleLogic.Result =
-        cached() ?: LiveBundleLogic.bundle(channels).also { prepared = it }
+    suspend fun prepare(): LiveBundleLogic.Result {
+        val context = currentCoroutineContext()
+        return cached() ?: LiveBundleLogic.bundle(channels) { context.ensureActive() }.also { prepared = it }
+    }
 
     fun qualityChoices(channelId: String, variants: Map<String, List<Item>>): List<Item> {
         val options = variants[channelId] ?: return emptyList()
@@ -624,8 +638,6 @@ private fun guideCategories(
     val allIds = all.size
     if (list.size != allIds && list.isNotEmpty()) add("current", "Aktuelle Liste", list, AIcon.Play)
     add(GuidePosition.ALL, "Alle Sender", all, AIcon.Grid)
-    val polsatBox = ChannelOverlayCache.polsatBox.get(all, hidden) { PolsatBoxOrder.channels(all, hidden) }
-    if (polsatBox.isNotEmpty()) add(PolsatBoxOrder.KEY, PolsatBoxOrder.LABEL, polsatBox, AIcon.Grid)
     val byId = if (favouriteIds.isEmpty() && channelLists.isEmpty()) emptyMap()
         else ChannelOverlayCache.byId.get(all) { all.associateBy { it.id } }
     val favs = favouriteIds.mapNotNull { byId[it] }

@@ -23,7 +23,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -183,9 +182,9 @@ fun ChannelOverlay(
     val recent = remember(liveAll, hidden, history, PrivateCats.version) {
         recentLiveChannels(history, PrivateCats.filter(liveAll), hidden)
     }
-    val polsatBox = remember(liveAll, hidden) {
-        ChannelOverlayCache.polsatBox.get(liveAll, hidden) { PolsatBoxOrder.channels(liveAll, hidden) }
-    }
+    val polsatBox = preparedPolsatBox(liveAll, hidden)
+    val waitingForPolsat = chanCat == PolsatBoxOrder.KEY && polsatBox == null
+    val showPolsat = waitingForPolsat || !polsatBox.isNullOrEmpty()
     val groups = remember(liveAll, bundleOn, LiveSettings.genres, autoGenres, hidden, CatOrder.version) {
         val genres = if (LiveSettings.genres) LiveGenre.listed(liveAll, autoGenres).filterKeys { it !in hidden } else emptyMap()
         if (autoGenres) genres else {
@@ -204,9 +203,9 @@ fun ChannelOverlay(
     // Own channel lists (created in the Live TV area with the menu key)
     val myLists = ChannelLists.lists.toList()
     val curList = ChannelLists.byKey(chanCat)
-    val activeCat = remember(chanCat, curList, groups, bundleOn, polsatBox) {
+    val activeCat = remember(chanCat, curList, groups, bundleOn, showPolsat) {
         if (chanCat == FAV_CAT || chanCat == GuidePosition.RECENT || chanCat == "ALL" || curList != null || chanCat in groups ||
-            (chanCat == PolsatBoxOrder.KEY && polsatBox.isNotEmpty())) chanCat
+            (chanCat == PolsatBoxOrder.KEY && showPolsat)) chanCat
         else CatBundleLogic.display(chanCat).takeIf { bundleOn && it in groups } ?: "ALL"
     }
     val rawChannels = remember(activeCat, favItems, liveAll, curList, groups, polsatBox, recent) {
@@ -214,24 +213,23 @@ fun ChannelOverlay(
             activeCat == FAV_CAT -> favItems
             activeCat == GuidePosition.RECENT -> recent
             activeCat == "ALL" -> liveAll
-            activeCat == PolsatBoxOrder.KEY -> polsatBox
+            activeCat == PolsatBoxOrder.KEY -> polsatBox.orEmpty()
             curList != null -> ChannelListLogic.resolve(curList, byId)
             else -> groups[activeCat].orEmpty()
         }
     }
     val bundle = preparedLiveBundle(rawChannels, bundleOn)
-    val grouping = bundleOn && rawChannels.size > 1 && bundle == null
+    val grouping = waitingForPolsat || (bundleOn && rawChannels.size > 1 && bundle == null)
     val chanList = if (grouping) emptyList() else bundle?.list ?: rawChannels
     val variants = bundle?.variants.orEmpty()
     val startIdx = remember(chanList, variants, curId) {
         chanList.indexOfFirst { it.id == curId || variants[it.id].orEmpty().any { option -> option.id == curId } }
     }
     val ls = key(activeCat, grouping) { rememberLazyListState(maxOf(startIdx - 2, 0)) }
-    val waitedForGrouping = remember(activeCat) { grouping }
+    val waitedForGrouping = remember(chanCat) { grouping }
     LaunchedEffect(activeCat, grouping) {
         if (waitedForGrouping && !grouping && !showCats && !inHeader && chanList.isNotEmpty()) {
-            withFrameNanos { }
-            runCatching { chanFocus.requestFocus() }
+            focusSoon(360) { runCatching { chanFocus.requestFocus() }.getOrDefault(false) }
         }
     }
     val highlighted = focusedCh ?: curItem
@@ -312,9 +310,9 @@ fun ChannelOverlay(
                     item {
                         PCatRow("Alle Sender", liveAll.size, activeCat == "ALL", false, if (activeCat == "ALL") Modifier.focusRequester(catsFocus) else Modifier, null, { onChanCat("ALL") }) { onShowCats(false) }
                     }
-                    if (polsatBox.isNotEmpty()) item(key = PolsatBoxOrder.KEY) {
+                    if (showPolsat) item(key = PolsatBoxOrder.KEY) {
                         val selected = activeCat == PolsatBoxOrder.KEY
-                        PCatRow(PolsatBoxOrder.LABEL, polsatBox.size, selected, false,
+                        PCatRow(PolsatBoxOrder.LABEL, polsatBox?.size ?: 0, selected, false,
                             if (selected) Modifier.focusRequester(catsFocus) else Modifier,
                             null, { onChanCat(PolsatBoxOrder.KEY) }, icon = AIcon.Lists) { onShowCats(false) }
                     }
@@ -360,7 +358,7 @@ fun ChannelOverlay(
             )
             val headerItems = listOf("ALL", FAV_CAT) + myLists.map { ChannelListLogic.key(it) } +
                 listOfNotNull(GuidePosition.RECENT.takeIf { recent.isNotEmpty() || activeCat == it }) +
-                listOfNotNull(PolsatBoxOrder.KEY.takeIf { polsatBox.isNotEmpty() }) + favCats
+                listOfNotNull(PolsatBoxOrder.KEY.takeIf { showPolsat }) + favCats
             LazyRow(Modifier.onFocusChanged { onInHeader(it.hasFocus) }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(headerItems) { index, name ->
                     val hl = ChannelLists.byKey(name)

@@ -176,6 +176,9 @@ internal fun PlaylistEditDialog(ctx: Context, index: Int, scope: CoroutineScope,
                             if (ch.shown) PlaylistStore.applyMulti(ctx)
                         }
                         if (ch.shown && now.shown) PlaylistStore.showAsync(ctx, listOf(index))
+                        else if (now.shown && (ch.rename || (urlChanged && index != PlaylistStore.active))) {
+                            PlaylistStore.applyMultiAsync(ctx)
+                        }
                         onClose()
                     }
                 }

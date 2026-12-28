@@ -42,7 +42,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -87,7 +86,7 @@ private const val SORT_NEW = 0
 private const val SORT_RATING = 2
 private const val SORT_PLAYLIST = 8
 
-private fun ipvioGroups(list: List<Item>, checkpoint: () -> Unit): Map<String, List<Item>> {
+internal fun ipvioGroups(list: List<Item>, checkpoint: () -> Unit): Map<String, List<Item>> {
     val map = LinkedHashMap<String, ArrayList<Item>>()
     for ((index, item) in list.withIndex()) {
         if (index and 255 == 0) checkpoint()
@@ -514,28 +513,24 @@ fun HomeScreen(
             openTop()
         }
     }
+    val imported = if (!isVod) emptyMap() else remember(tab, CatalogueInput(byId)) {
+        ImportedLists.groups(ctx, if (tab == 1) Kind.MOVIE else Kind.SERIES, byId).ifEmpty { emptyMap() }
+    }
     val openCats: () -> Unit = {
-        scope.launch {
-            val g = if (MetaRepo.enabled() && Classifier.supported(catalogue.rowMovies.size + catalogue.rowSeries.size)) {
-                val categoryRows = if (tab == 1) catalogue.rowMovies else catalogue.rowSeries
-                if (genreRows && vodBase === categoryRows) {
-                    if (tab == 1) catalogue.movieG else catalogue.seriesG
-                } else withContext(Dispatchers.Default) {
-                    catalogue.categoryGenres.get(vodBase, Classifier.version) {
-                        ipvioGroups(vodBase) { ensureActive() }.also { ensureActive() }
-                    }
-                }
-            } else emptyMap()
-            // Own imported lists (Letterboxd, Trakt, MyAnimeList) come first, next to the genres
-            val imported = ImportedLists.groups(ctx, if (tab == 1) Kind.MOVIE else Kind.SERIES, byId)
-            val prov = if (tab == 1) movieP else seriesP
-            onCategories(CatReq("$vodNoun · Kategorien", if (imported.isEmpty()) g else imported + g,
-                if (imported.isEmpty()) prov else imported + prov, SORT_NEW, area = if (tab == 1) CatOrder.MOVIE else CatOrder.SERIES))
-        }
+        val supported = MetaRepo.enabled() && Classifier.supported(catalogue.rowMovies.size + catalogue.rowSeries.size)
+        val categoryRows = if (tab == 1) catalogue.rowMovies else catalogue.rowSeries
+        // Provider mode never waits for a metadata pass. Reuse home genres only for the exact same titles.
+        val readyGenres = if (supported && genreRows && vodBase === categoryRows) {
+            if (tab == 1) catalogue.movieG else catalogue.seriesG
+        } else emptyMap()
+        onCategories(CatReq("$vodNoun · Kategorien", readyGenres, if (tab == 1) movieP else seriesP,
+            SORT_NEW, area = if (tab == 1) CatOrder.MOVIE else CatOrder.SERIES,
+            imported = imported, genreItems = vodBase.takeIf { supported }, genreCache = catalogue.categoryGenres,
+            privateVersion = privateVersion))
     }
     // One header button per imported service (Letterboxd, Trakt, MyAnimeList) that has titles in this area
-    val importedTabs = if (!isVod) emptyList() else remember(tab, byId) {
-        val g = ImportedLists.groups(ctx, if (tab == 1) Kind.MOVIE else Kind.SERIES, byId)
+    val importedTabs = if (!isVod) emptyList() else remember(tab, CatalogueInput(imported), privateVersion) {
+        val g = imported.mapValues { PrivateCats.filter(it.value) }
         ImportedLists.SOURCES.mapNotNull { src ->
             val l = g.filter { it.key.startsWith("$src · ") }.values.flatten().distinctBy { it.id }
             if (l.isEmpty()) null else Triple(src, l, "tb:imp$src$tab")
@@ -809,7 +804,7 @@ fun HomeScreen(
     val bbA: () -> Float = remember(bbAnim) { { bbAnim.value } }
     val pivotSpec = remember(tab) { PivotSpec(0.5f) { states[tab.coerceIn(0, states.lastIndex)] } }
     Box(Modifier.fillMaxSize()) {
-        if (bbTab) BillboardLayer(bbA, bbItemState, Modifier.padding(start = SideStart + dpx(56), top = dpx(64) + (if (SidebarPrefs.pos == SidebarPrefs.TOP) TopBarH else 0.dp)))
+        if (bbTab) BillboardLayer(bbA, bbItemState, hidden, Modifier.padding(start = SideStart + dpx(56), top = dpx(64) + (if (SidebarPrefs.pos == SidebarPrefs.TOP) TopBarH else 0.dp)))
         BoxWithConstraints(Modifier.fillMaxSize().sidebarPad()) {
             // Card widths and height of the big picture from the available space (as in the design: everything at a glance)
             val grid = remember(maxWidth, Design.k, General.cardSize) { cardGrid(maxWidth - RowPadX * 2) }
@@ -1347,14 +1342,15 @@ private fun SkeletonHome() {
 
 /** Background and info of the selected title. Reads the fade value only here and in layer lambdas, so fading does not recompose the home screen. */
 @Composable
-private fun BillboardLayer(fade: () -> Float, item: State<Item?>, infoMod: Modifier) {
+private fun BillboardLayer(fade: () -> Float, item: State<Item?>, hidden: Boolean, infoMod: Modifier) {
     val shown by remember { derivedStateOf { fade() > 0.01f } }
     if (!shown) return
     val bi = item.value
     // Trailer only while the picture is fully there (not while it fades in or out)
     val full by remember { derivedStateOf { fade() > 0.95f } }
-    BillboardBackdrop(bi, Modifier.fillMaxSize().graphicsLayer { alpha = fade() }, trailerOn = General.trailerHome && full)
-    bi?.let { BillboardInfo(it, infoMod.graphicsLayer { alpha = fade(); translationY = (1f - fade()) * 20.dp.toPx() }) }
+    HomeBillboard(bi, Modifier.fillMaxSize().graphicsLayer { alpha = fade() },
+        infoMod.graphicsLayer { alpha = fade(); translationY = (1f - fade()) * 20.dp.toPx() },
+        trailerOn = General.trailerHome && full && !hidden)
 }
 
 /** Home rows without adult titles when Parental control > "never on the home pages" is on ([on]). */

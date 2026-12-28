@@ -29,21 +29,28 @@ internal class TitleLocks {
 
 internal data class PreviewResponse(val body: String?, val redirect: String?)
 
+internal suspend fun Call.readPreviewResponse(): PreviewResponse? = readResponse {
+    when {
+        it.isRedirect -> PreviewResponse(null, it.header("Location"))
+        it.isSuccessful -> PreviewResponse(it.peekBody(1024L * 1024).string(), null)
+        else -> null
+    }
+}
+
+/** A full TMDB response with image lists can exceed the preview page limit. */
+internal suspend fun Call.readMetadataBody(): String? = readResponse {
+    if (it.isSuccessful) it.body?.string() else null
+}
+
 /** Keep cancellation attached through the body read, even if the server has already sent headers. */
-internal suspend fun Call.readPreviewResponse(): PreviewResponse? = suspendCancellableCoroutine { pending ->
+private suspend fun <T> Call.readResponse(read: (Response) -> T?): T? = suspendCancellableCoroutine { pending ->
     pending.invokeOnCancellation { cancel() }
     enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) = pending.resume(null)
 
         override fun onResponse(call: Call, response: Response) {
             val result = try {
-                response.use {
-                    when {
-                        it.isRedirect -> PreviewResponse(null, it.header("Location"))
-                        it.isSuccessful -> PreviewResponse(it.peekBody(1024L * 1024).string(), null)
-                        else -> null
-                    }
-                }
+                response.use(read)
             } catch (_: IOException) {
                 null
             }

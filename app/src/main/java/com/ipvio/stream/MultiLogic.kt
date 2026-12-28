@@ -24,10 +24,26 @@ object MultiLogic {
         }
     }
 
+    /** Keep the same main source when a secondary list above it disappears. */
+    internal fun activeAfterRemoval(active: Int, removed: Int, remaining: Int): Int =
+        (if (removed < active) active - 1 else active).coerceIn(0, maxOf(0, remaining - 1))
+
+    /** Only share an exact prefix of the same source. Item equality includes episodes and URLs. */
+    internal fun reusePrefix(previous: List<Item>, incoming: List<Item>): List<Item> {
+        if (previous.isEmpty() || previous.size > incoming.size || previous === incoming) return incoming
+        for (i in previous.indices) if (previous[i] != incoming[i]) return incoming
+        if (previous.size == incoming.size) return previous
+        return ArrayList<Item>(incoming.size).apply {
+            addAll(previous)
+            for (i in previous.size until incoming.size) add(incoming[i])
+        }
+    }
+
     fun merge(lists: List<List<Item>>, names: List<String>, pool: StringPool? = null): Merged {
         if (lists.size <= 1) return Merged(lists.firstOrNull() ?: emptyList(), emptyMap())
-        val out = ArrayList<Item>(lists.sumOf { it.size })
-        val ids = HashSet<String>(out.size * 2)
+        val count = lists.sumOf { it.size }
+        val out = ArrayList<Item>(count)
+        val ids = HashSet<String>(count + count / 3 + 1)
         val seriesAt = HashMap<String, Int>()
         val seriesSrc = HashMap<String, Int>()
         for ((k, l) in lists.withIndex()) {

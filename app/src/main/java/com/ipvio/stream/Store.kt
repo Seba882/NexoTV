@@ -753,6 +753,9 @@ object Classifier {
     var progress by mutableIntStateOf(0)
     var total by mutableIntStateOf(0)
     var version by mutableIntStateOf(0)
+    // Country backfills only affect the country choices and country-filtered results.
+    var countryVersion by mutableIntStateOf(0)
+        private set
     var running by mutableStateOf(false)
     var phase by mutableStateOf("Metadaten")
 
@@ -820,16 +823,16 @@ object Classifier {
             progress = 0
             n = 0
             for (chunk in need.chunked(12)) {
-                if (lowMemory()) { MetaRepo.trim(); if (lowMemory()) { version++; return } }
+                if (lowMemory()) { MetaRepo.trim(); if (lowMemory()) { countryVersion++; return } }
                 coroutineScope { chunk.map { async { MetaRepo.fillCountry(ctx, it) } }.awaitAll() }
                 progress += chunk.size
                 n++
-                if (n % 8 == 0) version++
+                if (n % 8 == 0) countryVersion++
                 kotlinx.coroutines.delay(150)
                 while (AppNav.playing) kotlinx.coroutines.delay(2000)
                 if (n % 100 == 0) MetaRepo.saveIndex(ctx)
             }
-            if (need.isNotEmpty()) version++
+            if (need.isNotEmpty()) countryVersion++
         } finally {
             running = false
             manual = false

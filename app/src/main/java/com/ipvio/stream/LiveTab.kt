@@ -98,6 +98,22 @@ internal fun preparedLiveBundle(channels: List<Item>, enabled: Boolean): LiveBun
     }
 }
 
+/** Null only while computing this exact catalogue and visibility snapshot. A cached empty lineup is final. */
+@Composable
+internal fun preparedPolsatBox(channels: List<Item>, hidden: Set<String>): List<Item>? {
+    if (channels.isEmpty()) return emptyList()
+    val cache = ChannelOverlayCache.polsatBox
+    val options = hidden to LangTagLogic.providerTags
+    return androidx.compose.runtime.key(CatalogueInput(channels), options) {
+        val result by produceState(cache.peek(channels, options)) {
+            if (value == null) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                cache.get(channels, options) { PolsatBoxOrder.channels(channels, hidden) { ensureActive() } }
+            }
+        }
+        result
+    }
+}
+
 /** T-069: filtered channel lists of the last visit (playlist filter, private categories); emptied by [ScreenCaches]. */
 internal object LiveListCache {
     val live = LastResults<List<Item>>(max = 1)
@@ -181,8 +197,10 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
     val hiddenGroups = HiddenCats.list.toSet()
     val history = History.ids.toList()
     val recent = remember(live, history, hiddenGroups) { recentLiveChannels(history, live, hiddenGroups) }
-    val polsatBox = remember(live, hiddenGroups) {
-        ChannelOverlayCache.polsatBox.get(live, hiddenGroups) { PolsatBoxOrder.channels(live, hiddenGroups) }
+    val polsatBox = preparedPolsatBox(live, hiddenGroups)
+    val waitingForPolsat = sel == PolsatBoxOrder.KEY && polsatBox == null
+    LaunchedEffect(sel, polsatBox) {
+        if (sel == PolsatBoxOrder.KEY && live.isNotEmpty() && polsatBox != null && polsatBox.isEmpty()) sel = "ALL"
     }
     // Only built when an own channel list needs it (thousands of channels, not needed for opening the tab)
     val byIdLazy = remember(live) { lazy { LiveListCache.byId.get(live) { live.associateBy { it.id } } } }
@@ -202,7 +220,7 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
     val names = (if (PlaylistStore.lists.size > 1) listOf("PL") else emptyList()) +
         listOf("HOME", "GUIDE", "SEARCH", "MULTI", FAV_CAT, GuidePosition.RECENT) +
         (if (recs.isNotEmpty()) listOf("REC") else emptyList()) + myLists.map { ChannelListLogic.key(it) } + listOf("NEW", "ALL") +
-        listOfNotNull(PolsatBoxOrder.KEY.takeIf { polsatBox.isNotEmpty() }) +
+        listOfNotNull(PolsatBoxOrder.KEY.takeIf { waitingForPolsat || !polsatBox.isNullOrEmpty() }) +
         CatOrder.sorted(CatOrder.LIVE, liveOrderKeys).filter { it !in HiddenCats.list } +
         (if (HiddenCats.list.any { it in groups || it in genres }) listOf("HIDDEN") else emptyList())
     val catKeys = remember(names) { val seen = HashSet<String>(); names.mapIndexed { i, n -> if (seen.add(n)) n else "$n#$i" } }
@@ -225,7 +243,7 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
         sel == FAV_CAT -> favs
         sel == GuidePosition.RECENT -> recent
         sel == "ALL" -> live
-        sel == PolsatBoxOrder.KEY -> polsatBox
+        sel == PolsatBoxOrder.KEY -> polsatBox.orEmpty()
         sel == "SEARCH" -> searchRes
         sel == "HOME" -> emptyList()
         LiveGenre.isGenreKey(sel) -> genres[sel].orEmpty()
@@ -236,7 +254,7 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
     // Quality variants of one channel as a single row (not in favorites, own lists, recordings or while filling a list)
     val bundleOn = General.bundleLive && sel != FAV_CAT && sel != "REC" && curList == null && addTo == null
     val bundled = preparedLiveBundle(rawList, bundleOn)
-    val grouping = bundleOn && rawList.size > 1 && bundled == null
+    val grouping = waitingForPolsat || (bundleOn && rawList.size > 1 && bundled == null)
     val list = if (grouping) emptyList() else bundled?.list ?: rawList
     val variantsOf = bundled?.variants.orEmpty()
     // requestFocus() returns false (no exception) when the row is not composed (scrolled away). Check that result,
@@ -261,17 +279,14 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
         }
     }
     val restoreId = remember { LastFocus.pending }
-    LaunchedEffect(grouping) {
+    LaunchedEffect(sel, grouping) {
         if (grouping) return@LaunchedEffect
         val id = restoreId ?: return@LaunchedEffect
         if (LastFocus.pending != id) return@LaunchedEffect
         val i = list.indexOfFirst { it.id == id || variantsOf[it.id].orEmpty().any { variant -> variant.id == id } }
         if (i < 0) return@LaunchedEffect
         runCatching { chanState.scrollToItem(maxOf(i - 2, 0)) }
-        repeat(15) {
-            kotlinx.coroutines.delay(80)
-            if (focusOk(restoreReq)) { LastFocus.pending = null; return@LaunchedEffect }
-        }
+        if (focusSoon(1200) { focusOk(restoreReq) }) LastFocus.pending = null
     }
     var askDelete by remember { mutableStateOf(false) }
     val catState = remember { LazyListState() }
@@ -468,7 +483,7 @@ fun LiveTab(liveAll: List<Item>, groupsAll: Map<String, List<Item>>, favsAll: Li
                         n == FAV_CAT -> favs.size
                         n == GuidePosition.RECENT -> recent.size
                         n == "ALL" -> live.size
-                        n == PolsatBoxOrder.KEY -> polsatBox.size
+                        n == PolsatBoxOrder.KEY -> polsatBox?.size ?: -1
                         n == "HOME" -> 0
                         n == "REC" -> recs.size
                         LiveGenre.isGenreKey(n) -> genres[n]?.size ?: 0

@@ -147,6 +147,14 @@ data class Item(
     private var mkCache: String? = null
     val mk: String get() = mkCache ?: (kind.name + "|" + title.lowercase() + "|" + (year ?: 0)).also { mkCache = it }
 
+    // Both inputs are immutable. Copies (including title or quality changes) start uncached.
+    // VOD ranks are positive, so zero is available as a sentinel.
+    @Volatile private var cachedVodRank = 0
+    internal val vodRank: Int get() {
+        val rank = cachedVodRank
+        return if (rank != 0) rank else LiveBundleLogic.rank(title, quality).also { cachedVodRank = it }
+    }
+
     private var movieKeyCache: String? = null
     @Volatile private var movieKeyTags: Set<String>? = null
     internal val movieTitleKey: String get() {

@@ -85,7 +85,6 @@ internal class TrailerPreviewHost {
         content: FrameLayout, lp: FrameLayout.LayoutParams, page: TrailerLogic.PreviewPage,
         way: TrailerLogic.Attempt, onUnavailable: () -> Unit, onMessage: (String) -> Unit,
     ) {
-        handler.removeCallbacks(releaseIdle)
         val w = view ?: WebView(content.context).apply {
             isFocusable = false
             isFocusableInTouchMode = false
@@ -100,6 +99,9 @@ internal class TrailerPreviewHost {
                     request?.isForMainFrame != false
 
                 override fun onPageFinished(view: WebView, url: String) {
+                    if (view !== this@TrailerPreviewHost.view) return
+                    // Pause after blank navigation commits, outside the focus change. A new page may already own it.
+                    if (active == null && url == "about:blank") view.onPause()
                     view.clearHistory()
                 }
 
@@ -121,6 +123,7 @@ internal class TrailerPreviewHost {
             w.layoutParams = lp
         }
         if (active === page) return
+        handler.removeCallbacks(releaseIdle)
         active?.let { TrailerHole.update(it, null) }
         active = page
         onRendererGone = onUnavailable
@@ -147,12 +150,16 @@ internal class TrailerPreviewHost {
         view?.apply {
             webChromeClient = null
             visibility = View.INVISIBLE
-            // A blank navigation unloads both an HTML video and a cross-origin YouTube iframe, including their audio.
-            stopLoading()
+            // Navigate immediately to silence both media types. This also supersedes any in-flight load.
             loadUrl("about:blank")
-            onPause()
         }
         handler.postDelayed(releaseIdle, TrailerLogic.BROWSE_DELAY_MS + 1_000L)
+    }
+
+    fun keepForPreview(delayMs: Long) {
+        if (view == null || active != null) return
+        handler.removeCallbacks(releaseIdle)
+        handler.postDelayed(releaseIdle, TrailerLogic.reuseWindowMs(delayMs))
     }
 
     fun releaseIfIdle() {
@@ -239,28 +246,27 @@ fun TrailerPreview(
     }
     val run = active && resumed
     val latestYear by rememberUpdatedState(year)
-    var started by remember(item.id, run) { mutableStateOf(false) }
-    var filmwebMedia by remember(item.id, run) { mutableStateOf<String?>(null) }
-    var attempt by remember(item.id, run) { mutableStateOf(0) }
+    var started by remember(item.id, run, delayMs) { mutableStateOf(false) }
+    var filmwebMedia by remember(item.id, run, delayMs) { mutableStateOf<String?>(null) }
+    var attempt by remember(item.id, run, delayMs) { mutableStateOf(0) }
     var done by remember(item.id) { mutableStateOf(false) }
-    LaunchedEffect(item.id, run) {
+    LaunchedEffect(item.id, run, delayMs) {
         if (!run || done) return@LaunchedEffect
+        activity?.trailerPreviews?.keepForPreview(delayMs)
         delay(delayMs)
         filmwebMedia = FilmwebCatalog.trailer(item, latestYear)
         started = true
     }
+    if (!run || !started || done) return
     val ui = Lang.code()
     val captions = TrailerLogic.wantCaptions(trailerLang, ui)
-    val lang = TrailerLogic.langParams(ui, captions)
     val blurEdges = blendIntoBackground && !DevicePerf.singleCatalogueLayer
-    val ways = remember(filmwebMedia, key, lang, blurEdges) {
-        TrailerLogic.playbackAttempts(filmwebMedia, key, preview = true, lang = lang, blurEdges = blurEdges)
-    }
-    val way = ways.getOrNull(attempt)?.takeIf { run && started && !done }
+    val way = remember(attempt, filmwebMedia, key, ui, captions, blurEdges) {
+        TrailerLogic.previewAttempt(attempt, filmwebMedia, key, TrailerLogic.langParams(ui, captions), blurEdges)
+    } ?: return
     var playing by remember(item.id, way) { mutableStateOf(false) }
     var shown by remember(item.id, way) { mutableStateOf(false) }
     LaunchedEffect(item.id, way) {
-        if (way == null) return@LaunchedEffect
         delay(if (way.filmweb) TrailerLogic.FILMWEB_PLAYBACK_WAIT_MS else PREVIEW_ATTEMPT_MS)
         if (!playing) {
             Diag.report(if (way.filmweb) "Trailer preview: Filmweb timed out" else "Trailer preview: way ${attempt + 1} no playback after 10 s")
@@ -269,10 +275,9 @@ fun TrailerPreview(
     }
     LaunchedEffect(way, playing) {
         if (!playing) return@LaunchedEffect
-        if (way?.filmweb != true) delay(REVEAL_DELAY_MS)
+        if (!way.filmweb) delay(REVEAL_DELAY_MS)
         shown = true
     }
-    if (way == null) return
     val host = activity?.trailerPreviews ?: return
     val content = remember(activity) { activity.findViewById<FrameLayout>(android.R.id.content) } ?: return
     androidx.compose.runtime.key(item.id, way) {

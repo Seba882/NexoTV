@@ -1,6 +1,8 @@
 package com.ipvio.stream
 
+import java.util.concurrent.CancellationException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.fail
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -16,6 +18,18 @@ class LiveBundleLogicTest {
         assertNull(LiveBundleLogic.cachedBundle(ArrayList(channels)))
         assertEquals(180, prepared.list.size)
         assertEquals(channels[1].id, prepared.list.first().id)
+    }
+
+    @Test fun cancelledCategoryGroupingLeavesNoPartialBundleForTheNextVisit() {
+        val channels = List(600) { channel("stream-$it", "Channel $it", "Fixture") }
+        var checks = 0
+        try {
+            LiveBundleLogic.bundle(channels) { if (++checks == 2) throw CancellationException() }
+            fail("Grouping continued after cancellation")
+        } catch (_: CancellationException) {
+            assertNull(LiveBundleLogic.cachedBundle(channels))
+        }
+        assertEquals(channels, LiveBundleLogic.bundle(channels).list)
     }
 
     @Test fun rawGoesLastEvenWhenItAlsoAdvertisesUhd() {

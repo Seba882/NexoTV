@@ -200,7 +200,11 @@ object PlaylistStore {
         private set
     /** Notice when a further playlist could not be loaded. */
     var extraError by mutableStateOf<String?>(null)
-    private data class Extra(val items: List<Item>, val epg: List<String>, val order: Map<String, Int>)
+    private data class Extra(val items: List<Item>, val epg: List<String>, val order: Map<String, Int>) {
+        // Outside the constructor so identical reloads still compare equal.
+        val revision = Any()
+    }
+    private var publishedExtras = emptyList<Any>()
     private val extras = LinkedHashMap<String, Extra>()
     @Volatile private var primaryItems: List<Item> = emptyList()
     @Volatile private var primaryUrl: String? = null
@@ -669,7 +673,6 @@ object PlaylistStore {
         prefs(c).edit().remove(backupKey(old)).apply()
         if (bk.isNotEmpty()) setBackups(c, nu, bk)
         if (key(old) in multi) multi = multi - key(old) + key(nu)
-        extras.remove(old)
         deleteFiles(c, old)
         persist(c)
         syncFailover(c)
@@ -683,13 +686,14 @@ object PlaylistStore {
         PlaylistRefresh.clear(c, lists[i].url)
         prefs(c).edit().remove(backupKey(lists[i].url)).apply()
         if (adding == lists[i].url) adding = null
-        extras.remove(lists[i].url)
+        val removedExtra = i != active && isShown(i)
         multi = multi - key(lists[i].url)
         lists.removeAt(i)
-        active = active.coerceIn(0, maxOf(lists.size - 1, 0))
+        active = MultiLogic.activeAfterRemoval(active, i, lists.size)
         persist(c)
         syncFailover(c)
         if (lists.isEmpty()) setItems(emptyList())
+        else if (removedExtra) applyMultiAsync(c)
     }
 
     private fun fetchOrder(url: String): Map<String, Int> {
@@ -1482,7 +1486,7 @@ object PlaylistStore {
         // No suspension point between here and load(), so its lock is still free.
         loading = true
         primaryItems = emptyList(); primaryUrl = null
-        merged = MultiLogic.Merged(emptyList(), emptyMap()); sourceNames = emptyList()
+        merged = MultiLogic.Merged(emptyList(), emptyMap()); sourceNames = emptyList(); publishedExtras = emptyList()
         setItems(emptyList())
         // Read the playlist stored on the device; download only when there is none yet (a switch back must not reload
         // the whole list from the server). Refreshing follows the refresh plan at app start or "Refresh" in the settings.
@@ -1601,6 +1605,10 @@ object PlaylistStore {
         val add = indices.filter { it in lists.indices && it != active && !isShown(it) }
         if (add.isEmpty()) return
         for (i in add) setShown(c, i, true)
+        applyMultiAsync(c)
+    }
+
+    fun applyMultiAsync(c: Context) {
         val app = c.applicationContext
         switchScope.launch {
             repeat(30) {
@@ -1678,6 +1686,7 @@ object PlaylistStore {
         epgUrls = epg
         catOrder = MultiLogic.mergeOrder(listOf(primaryOrder) + ex.map { it.second.order })
         setItems(m.items, shownOf(m.items))
+        publishedExtras = ex.map { it.second.revision }
         Catchup.startAll(c, listOf(u to primaryItems) + ex.map { it.first to it.second.items })
         // Only refetch the TV guide if addresses or channels have changed
         // Only the shown channels: ignored groups and hidden languages are left out, so a big guide file fits into memory
@@ -1704,12 +1713,10 @@ object PlaylistStore {
     }
 
     /** Load further playlists: [network] = from the server (otherwise from the cache, only missing ones from the server). */
-    private suspend fun loadExtras(c: Context, network: Boolean) {
+    private suspend fun loadExtras(c: Context, network: Boolean, publish: Boolean = true) {
         val urls = extraUrls(c)
         extraError = null
-        if (urls.isEmpty()) { if (extras.isNotEmpty()) { extras.clear(); rebuild(c) }; return }
-        heavy = false
-        var changed = false
+        if (urls.isNotEmpty()) heavy = false
         for (url in urls) {
             if (!network && extras.containsKey(url)) continue
             if (cancelled()) throw CancellationException("abgebrochen")
@@ -1728,12 +1735,16 @@ object PlaylistStore {
                 extraError = nameOf(url) + ": " + MSG_TOO_BIG
                 null
             }
-            if (r != null && r != extras[url]) {
-                extras[url] = r
-                changed = true
-            }
+            if (r != null && r != extras[url]) extras[url] = r
         }
-        if (changed || extras.keys.any { it !in urls }) rebuild(c)
+        if (!publish) return // The pending primary list will publish the combined result.
+        // A cancelled batch can leave the cache newer than the on-screen list. Compare with
+        // the last successful publication, without retaining a second copy of any playlist.
+        val selected = extraUrls(c)
+        val loaded = selected.filter { it in extras }
+        val names = listOfNotNull(primaryUrl?.let(::nameOf)) + loaded.map(::nameOf)
+        if (extras.keys.any { it !in selected } || sourceNames != names ||
+            publishedExtras != loaded.map { extras[it]?.revision }) rebuild(c)
         else if (network) restartCatchup(c)
     }
 
@@ -1901,7 +1912,6 @@ object PlaylistStore {
         val wait = StartupLogic.refreshDelayMs(usedCache, userStarted = !startup)
         if (wait > 0) kotlinx.coroutines.delay(wait)
         error = null
-        val before = sig(primaryItems)
         // "TV first": nothing cached and nothing on screen, an Xtream login -> channels only now, the rest in the background
         quickLive = !usedCache && rawChannels.isEmpty() && !u.startsWith("file://") && StalkerLogic.parse(u) == null && XtreamLogic.fromUrl(u) != null
         heavy = true
@@ -1927,12 +1937,25 @@ object PlaylistStore {
                 prefs(c).edit().putBoolean("cntq_" + key(u), wasQuick).apply()
                 Catchup.saveParsed(c, u, parsed.catchup)
                 commitGz(c, u, gzTmp)
-                val list = parsed.items
-                if (sig(list) != before || !usedCache || b.hidden != shownHidden) show(c, u, list, urls, order, parsed.counts, parsed.bytes, b.hidden)
-                else { primaryEpg = urls; primaryOrder = order; langCounts = parsed.counts; langBytes = parsed.bytes; restartCatchup(c) }
+                val refreshing = !save && !wasQuick && u == primaryUrl && rawChannels.isNotEmpty()
+                // An ID-only signature misses changed stream URLs, artwork and quality. Reuse the
+                // actual entries (and their computed keys) when a provider only appends titles.
+                val list = if (refreshing && sublistFilter?.enabled != true)
+                    MultiLogic.reusePrefix(primaryItems, parsed.items) else parsed.items
+                val unchanged = refreshing && list === primaryItems && b.hidden == shownHidden &&
+                    urls == primaryEpg && order == primaryOrder && sublistFilter?.enabled != true
+                // A running multi-list view can keep showing its previous snapshot while the
+                // secondary source refreshes. On first load or under pressure publish immediately.
+                val batch = refreshing && !unchanged && extras.isNotEmpty() && !Mem.heapTight(0.45)
+                if (batch) loadExtras(c, network = true, publish = false)
+                if (unchanged) {
+                    langCounts = parsed.counts
+                    langBytes = parsed.bytes
+                } else show(c, u, list, urls, order, parsed.counts, parsed.bytes, b.hidden)
                 reportLoad(u, parsed, b.hidden)
-                // Renew further shown playlists from the server as well
-                loadExtras(c, network = true)
+                if (!batch && (unchanged || extras.isNotEmpty() || extraUrls(c).isNotEmpty())) {
+                    loadExtras(c, network = true)
+                }
                 if (save) finishSave(c, u)
                 askNext = false
                 refreshError = null
@@ -2105,7 +2128,7 @@ object PlaylistStore {
         ensure(c)
         lists.forEach { deleteFiles(c, it.url) }
         extras.clear(); multi = emptySet(); primaryItems = emptyList(); primaryUrl = null
-        merged = MultiLogic.Merged(emptyList(), emptyMap()); sourceNames = emptyList()
+        merged = MultiLogic.Merged(emptyList(), emptyMap()); sourceNames = emptyList(); publishedExtras = emptyList()
         lists.clear(); persist(c); setItems(emptyList()); langCounts = emptyMap(); langBytes = emptyMap()
     }
 }

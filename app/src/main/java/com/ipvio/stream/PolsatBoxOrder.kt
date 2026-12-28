@@ -26,19 +26,23 @@ internal object PolsatBoxOrder {
         "viasatnature" to "polsatviasatnature", "viasathistory" to "polsatviasathistory",
     )
 
-    fun channels(items: List<Item>, hidden: Set<String>): List<Item> {
+    fun channels(items: List<Item>, hidden: Set<String>, checkpoint: () -> Unit = {}): List<Item> {
         val hiddenGroups = HashMap<String, Boolean>()
-        return items.asSequence().filter { it.kind == Kind.LIVE }.mapNotNull { item ->
+        val ordered = items.asSequence().mapIndexedNotNull { index, item ->
+            if (index and 127 == 0) checkpoint()
+            if (item.kind != Kind.LIVE) return@mapIndexedNotNull null
             val key = nameKey(item.title)
-            val position = positions[aliases[key] ?: key] ?: return@mapNotNull null
+            val position = positions[aliases[key] ?: key] ?: return@mapIndexedNotNull null
             // Shared European station names such as Eurosport 1 also occur in foreign bouquets.
             val language = LangTagLogic.detect(item.title) ?: LangTagLogic.detect(item.group) ?: item.lang
-            if (language != "pl" && language != LangTagLogic.UNKNOWN && position < INTERNATIONAL_START) return@mapNotNull null
+            if (language != "pl" && language != LangTagLogic.UNKNOWN && position < INTERNATIONAL_START) return@mapIndexedNotNull null
             if (hidden.isNotEmpty() && hiddenGroups.getOrPut(item.group) {
                     item.group in hidden || CatBundleLogic.display(item.group) in hidden
-                }) return@mapNotNull null
+                }) return@mapIndexedNotNull null
             Positioned(item, position, LiveBundleLogic.liveRank(item))
         }.sortedWith(compareBy<Positioned> { it.position }.thenByDescending { it.quality }).map { it.item }.toList()
+        checkpoint()
+        return ordered
     }
 
     private class Positioned(val item: Item, val position: Int, val quality: Int)

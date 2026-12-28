@@ -40,6 +40,8 @@ Users of an APK signed with a different key have to uninstall once (Settings > S
 
 ### NexoTV personal releases
 
+The Personal workflow runs `assemblePersonal`. This non-debuggable variant inherits the release optimizations while preserving the package and signing certificate used by previous Personal builds. For a signed local build, use the same keystore configuration as release.
+
 After merging changes into `main` in the NexoTV fork, run **Actions → Personal release → Run workflow** on `main`. This publishes `NexoTV.apk` (`com.ipvio.stream.test`) and `update.json` to the fork's update feed. The automatic upstream workflow is limited to the upstream repository.
 
 **Personal release** reads the latest published `update.json` before building. It uses the higher of the base `versionCode` in `app/build.gradle.kts` and the published code plus one. Change `versionName` when the app should display a new version name. The workflow checks the package ID, signing certificate and version code before creating the tag and `update.json` from the built APK's metadata.

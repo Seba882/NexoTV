@@ -57,7 +57,7 @@ object StalkerMore {
 
     /** Number of titles according to the portal if the category is not fully loaded yet; otherwise null. */
     fun total(c: Context, group: String, kinds: Set<Kind>): Int? {
-        val u = PlaylistStore.shownUrl ?: return null
+        val u = PlaylistStore.shownUrl?.takeIf(StalkerLogic::isSource) ?: return null
         val t = refsFor(c, u, group, kinds).map { it.total }
         return if (t.isEmpty() || t.any { it <= 0 }) null else t.sum()
     }
@@ -67,7 +67,7 @@ object StalkerMore {
      * page. Cancels a running request for another category.
      */
     fun prefetch(c: Context, group: String, kinds: Set<Kind>) {
-        if (added.containsKey(group)) return
+        if (PlaylistStore.shownUrl?.let(StalkerLogic::isSource) != true || added.containsKey(group)) return
         val ctx = c.applicationContext
         app = ctx
         synchronized(lock) {
@@ -90,12 +90,6 @@ object StalkerMore {
         }
     }
 
-    /** Category of the view, only if all titles come from the same category (otherwise: search, genre, "All" …). */
-    private fun groupOf(req: BrowseReq): String? {
-        val g = req.items.firstOrNull()?.group ?: return null
-        return if (req.items.all { it.group == g }) g else null
-    }
-
     @Volatile private var app: Context? = null
 
     /** View [state] opened: fetch the next portion of its category right away. */
@@ -111,13 +105,20 @@ object StalkerMore {
     /** User is near the end of the list: fetch the next portion (nothing if one is already on its way or everything is there). */
     fun wantMore(state: BrowseState) {
         val c = app ?: return
+        if (PlaylistStore.shownUrl?.let(StalkerLogic::isSource) != true) return
         synchronized(lock) {
             if (view !== state || job?.isActive == true) return
             val myGen = gen
-            val group = groupOf(state.req) ?: return
-            val kinds = state.req.items.mapTo(HashSet()) { it.kind }
+            val items = state.req.items
             job = scope.launch {
                 try {
+                    val group = items.firstOrNull()?.group ?: return@launch
+                    val kinds = HashSet<Kind>()
+                    for ((index, item) in items.withIndex()) {
+                        if (index and 255 == 0 && !isActive) return@launch
+                        if (item.group != group) return@launch
+                        kinds.add(item.kind)
+                    }
                     next(c, group, kinds, state, myGen)
                 } catch (e: CancellationException) {
                     throw e

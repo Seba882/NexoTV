@@ -1,6 +1,10 @@
 package com.ipvio.stream
 
+import java.util.concurrent.CancellationException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.fail
 import org.junit.Test
 
 class PolsatBoxOrderTest {
@@ -19,6 +23,27 @@ class PolsatBoxOrderTest {
         val ordered = PolsatBoxOrder.channels(channels, setOf("PL| Hidden"))
         assertEquals(listOf("polsat", "tv4", "tvp", "tvn", "tvn24bis", "hd", "raw", "tvpHD", "cnn"), ordered.map { it.id })
         assertEquals(listOf(hd, raw), LiveBundleLogic.bundle(ordered).variants.getValue(hd.id))
+    }
+
+    @Test fun interruptedLineupIsNotCachedAndHiddenGroupsGetTheirOwnSnapshot() {
+        val items = List(512) { station(it.toString(), "PL: TVN", group = "News") }
+        val cache = LastResults<List<Item>>(max = 2)
+        val visible = emptySet<String>()
+        var checks = 0
+        try {
+            cache.get(items, visible) {
+                PolsatBoxOrder.channels(items, visible) { if (++checks == 2) throw CancellationException() }
+            }
+            fail("The scan should have stopped before publishing the lineup")
+        } catch (_: CancellationException) {
+            assertNull(cache.peek(items, visible))
+        }
+        val lineup = cache.get(items, visible) { PolsatBoxOrder.channels(items, visible) }
+        val hidden = setOf("News")
+        assertEquals(items, lineup)
+        assertEquals(emptyList<Item>(), cache.get(items, hidden) { PolsatBoxOrder.channels(items, hidden) })
+        assertSame(lineup, cache.peek(items, visible))
+        assertNull(cache.peek(items.toList(), visible))
     }
 
     private fun station(id: String, title: String, group: String = "General"): Item =

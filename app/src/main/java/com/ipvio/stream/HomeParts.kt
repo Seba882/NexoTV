@@ -50,7 +50,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -206,11 +205,13 @@ private fun ScoreSeparator(sp: Int) {
 @Composable
 fun rememberFullMeta(item: Item, base: Meta?, enabled: Boolean = true): Meta? {
     val ctx = LocalContext.current
-    val v by produceState(base, item.id, base?.tmdbId, enabled) {
-        value = base
-        if (enabled && item.kind != Kind.LIVE && (base != null || !MetaRepo.enabled() || MetaRepo.missed(item)) && MetaRepo.usable(item)) MetaRepo.extended(ctx, item)?.let { value = it }
+    val load = enabled && item.kind != Kind.LIVE && (base != null || !MetaRepo.enabled() || MetaRepo.missed(item)) && MetaRepo.usable(item)
+    // Reset synchronously when selection or match changes. A slim entry may be filled from disk while this runs.
+    var full by remember(item.id, base?.tmdbId, load) { mutableStateOf<Meta?>(null) }
+    LaunchedEffect(item.id, base?.tmdbId, load) {
+        if (load) full = MetaRepo.extended(ctx, item)
     }
-    return v
+    return full ?: base
 }
 
 /**

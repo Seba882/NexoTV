@@ -41,6 +41,27 @@ class MultiLogicTest {
     private fun series(id: String, eps: List<Episode>) = Item(id, Kind.SERIES, "Dark", null, "", null, "Serien", eps)
     private fun ep(s: Int, n: Int, u: String) = Episode(s, n, EpTitles.of(n), u)
 
+    @Test fun removingAnExtraPreservesTheActiveSource() {
+        assertEquals(0, MultiLogic.activeAfterRemoval(active = 1, removed = 0, remaining = 2))
+        assertEquals(1, MultiLogic.activeAfterRemoval(active = 1, removed = 2, remaining = 2))
+        assertEquals(1, MultiLogic.activeAfterRemoval(active = 2, removed = 2, remaining = 2))
+        assertEquals(0, MultiLogic.activeAfterRemoval(active = 0, removed = 0, remaining = 0))
+    }
+
+    @Test fun refreshKeepsComputedKeysOnlyForAnUnchangedPrefix() {
+        val a = movie("1", "One", 2021)
+        val b = movie("2", "Two", 2022)
+        val old = listOf(a)
+        assertTrue(MultiLogic.reusePrefix(old, listOf(a.copy())) === old)
+        val extended = MultiLogic.reusePrefix(old, listOf(a.copy(), b))
+        assertTrue(extended.first() === a)
+        assertEquals(listOf(a, b), extended)
+        for (changed in listOf(a.copy(url = "new"), a.copy(quality = "4K"), a.copy(tmdb = 2), a.copy(logo = "other"))) {
+            assertTrue(MultiLogic.reusePrefix(old, listOf(changed)).single() === changed)
+        }
+        assertTrue(MultiLogic.reusePrefix(old, emptyList()).isEmpty())
+    }
+
     @Test fun singleListUnchanged() {
         val a = listOf(movie("1", "Dune", 2021))
         val m = MultiLogic.merge(listOf(a), listOf("A"))
