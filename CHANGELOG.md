@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.5.9 (versionCode 45)
+- Reuse movie quality rankings across catalogue rebuilds and skip name matching when every film has a provider ID.
+- Prioritize the selected category preview over background counts. Open provider groups without waiting for automatic genres.
+- Share metadata between the title and its preview. Cancel obsolete lookups and reuse the preview player during navigation.
+- Prepare Polsat Box ordering in the background. Preserve current and upcoming programmes first when guide memory is tight.
+- Personal updates use the optimized build with the existing application ID and signing certificate.
+
+## 1.5.8 (versionCode 44)
 - Prefetch a few nearby title logos after scrolling stops. Keep the title readable while an image loads or if it fails.
 - Apply display-name settings to search headings, suggestions and poster placeholders. Stop collecting suggestions after three distinct titles.
 - Returning from a title reuses movie filters and sorting until the catalogue or selection changes.

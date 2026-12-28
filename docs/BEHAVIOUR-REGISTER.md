@@ -303,7 +303,7 @@ Format used by `behaviour-check.sh`: one line `- Marker: \`text\` in \`path\`` p
 ### B-037 Polsat Box lineup (T-095)
 
 - Expected: when matching channels exist, the guide and player channel list offer the Polsat Box lineup in its satellite order. Repeated positions for the same station use the first position. The layout uses channels visible to the current profile.
-- Marker: `if (polsatBox.isNotEmpty()) add(PolsatBoxOrder.KEY` in `app/src/main/java/com/ipvio/stream/PlayerGuide.kt`
+- Marker: `GuideCat(PolsatBoxOrder.KEY, PolsatBoxOrder.LABEL` in `app/src/main/java/com/ipvio/stream/PlayerGuide.kt`
 - Marker: `activeCat == PolsatBoxOrder.KEY -> polsatBox` in `app/src/main/java/com/ipvio/stream/PlayerLive.kt`
 - Test steps: load a playlist containing Polsat, TV4, TVP 1, TVN7, TVN24 and Zoom TV in shuffled order. Select the lineup, check its order and start playback. Press Left and check that the player shows the same lineup. Choose Back to return to the guide.
 - Status: verified the channel order in the guide and the player channel list on an Android TV emulator. JVM tests cover aliases and exclusion of hidden and unmatched channels.

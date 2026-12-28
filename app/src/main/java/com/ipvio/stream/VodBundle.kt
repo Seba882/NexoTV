@@ -48,6 +48,39 @@ internal fun bundledMovieCards(
     } ?: visibleProviderGroups?.peek(rows, visibleKey).orEmpty()
 }
 
+/** Retain only the count and the actual preview. Copy the tail so it cannot pin a whole grouped catalogue. */
+internal class CategoryPreview(cards: List<Item>, fromStart: Boolean) {
+    val count = cards.size
+    val items = if (fromStart) cards.take(40) else cards.takeLast(40).asReversed()
+}
+
+private data class PreviewOptions(
+    val fromStart: Boolean, val preferFirst: Boolean, val ownTags: String, val matchRevision: Int,
+)
+
+/** Categories contain a single kind. Only the focused series row collapses duplicate series, as before. */
+@Composable
+internal fun bundledMovieCards(
+    source: List<Item>, name: String, cache: LastResults<CategoryPreview>,
+    selected: Boolean = false, allowWork: Boolean = true,
+): CategoryPreview? {
+    val fromStart = isTopEntry(name)
+    val movies = source.firstOrNull()?.kind == Kind.MOVIE
+    val group = if (movies) General.bundleVod else selected
+    if (source.size <= 1 || !group) {
+        return remember(CatalogueInput(source), fromStart) { CategoryPreview(source, fromStart) }
+    }
+    val options = PreviewOptions(fromStart, name == CAT_RECENT || name == CAT_WATCH, General.ownTags, MetaRepo.matchRevision)
+    if (!allowWork) return cache.peek(source, options)
+    // A new focus must never queue behind counts or a background pass over the full catalogue.
+    val dispatcher = if (selected) Dispatchers.Default else VodBundle.worker
+    return cachedMovieWork(cache, source, options, dispatcher) { checkpoint ->
+        val cards = if (movies) VodBundle.bundle(source, options.preferFirst, checkpoint = checkpoint).list
+        else TopRatedLogic.collapse(source, { it.tmdb }, { MetaRepo.cached(it)?.tmdbId ?: 0 }, { it.kind == Kind.SERIES })
+        CategoryPreview(cards, fromStart)
+    }
+}
+
 private data class CardOptions(val preferFirst: Boolean, val limit: Int, val ownTags: String, val matchRevision: Int)
 
 /** Only compare large catalogue inputs by identity, including when Compose restarts a pending calculation. */

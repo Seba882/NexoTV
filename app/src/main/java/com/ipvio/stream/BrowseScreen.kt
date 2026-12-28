@@ -68,6 +68,8 @@ class BrowseState(req0: BrowseReq) {
     var focused by mutableIntStateOf(0)
     /** State of the genre detection with which it was sorted. New info re-sorts only on request (no reordering under the cursor). */
     var ver by mutableIntStateOf(Classifier.version)
+    var countryVer by mutableIntStateOf(Classifier.countryVersion)
+    internal val filteredCountryVer get() = if (country == null) 0 else countryVer
     // Last computed result: returning from the detail page shows the same list again immediately
     internal val results = LastResults<List<Item>>()
     internal val facets = LastResults<Facets>()
@@ -81,7 +83,7 @@ internal enum class BrowseTracks { ALL, APP_LANGUAGE, POLISH_AUDIO }
 internal data class BrowseKey(val sort: Int, val minRi: Int, val year: String, val genre: String?, val country: String?, val ver: Int, val source: Int = -1, val lang: String? = null,
     val tracks: BrowseTracks = BrowseTracks.ALL, val scanVer: Int = 0, val notGenres: Set<String> = emptySet(), val bundleVod: Boolean = false,
     val yearRange: IntRange? = null, val uiLanguage: String = "", val matchRevision: Int = 0,
-    val indexLoaded: Boolean = false, val providerTags: String = "")
+    val indexLoaded: Boolean = false, val providerTags: String = "", val countryVer: Int = 0)
 
 /** Choices for the filters (genres, countries, years) – from the titles of the list. */
 internal class Facets(val genres: List<String>, val countries: List<Pair<String, String>>, val years: List<String>)
@@ -204,7 +206,7 @@ fun BrowseScreen(
     BrowsePrefs.init(ctx)
     val req = state.req
     val ver = state.ver
-    val newer = Classifier.version != ver
+    val newer = Classifier.version != ver || Classifier.countryVersion != state.countryVer
     val cols = AppSettings.gridCols
     val rows = AppSettings.gridRows
     val sideFocus = remember { FocusRequester() }
@@ -227,7 +229,7 @@ var restoreIdx by remember { mutableIntStateOf(state.focused) }
     // Filter choices and result list are computed in the background ("All movies" can have 60,000 titles)
     val uiLang = Lang.code()
     val input = CatalogueInput(req.items)
-    val facetKey = listOf(ver, uiLang, MetaRepo.matchRevision, MetaRepo.indexLoaded)
+    val facetKey = listOf(ver, state.countryVer, uiLang, MetaRepo.matchRevision, MetaRepo.indexLoaded)
     val facets by produceState(state.facets.peek(req.items, facetKey), input, facetKey) {
         value = state.facets.peek(req.items, facetKey) ?: withContext(Dispatchers.Default) {
             state.facets.get(req.items, facetKey) { facetsOf(req.items) { ensureActive() } }
@@ -262,7 +264,8 @@ var restoreIdx by remember { mutableIntStateOf(state.focused) }
     val hasTrackFilter = state.tracks != BrowseTracks.ALL
     val key = BrowseKey(state.sort, state.minRi, state.year, state.genre, state.country, ver, state.source, state.lang,
         state.tracks, if (hasTrackFilter) LangScan.version else 0, state.notGenres, General.bundleVod, state.yearRange,
-        uiLang, MetaRepo.matchRevision, MetaRepo.indexLoaded, General.ownTags)
+        uiLang, MetaRepo.matchRevision, MetaRepo.indexLoaded, General.ownTags,
+        countryVer = state.filteredCountryVer)
     val listOrNull by produceState(state.results.peek(req.items, key), input, key) {
         state.results.peek(req.items, key)?.let { value = it; return@produceState }
         val keep: ((Item) -> Boolean)? = when (key.tracks) {
@@ -364,7 +367,9 @@ var restoreIdx by remember { mutableIntStateOf(state.focused) }
                 Text(if (ready) "${list.size} Titel" else "Lade …", color = Muted, fontSize = 16.sp)
                 // New info from the genre detection: re-sort only on request so nothing shifts under the cursor
                 if (newer && ready) SmallPill("Neue Infos · aktualisieren") {
-                    state.ver = Classifier.version; state.focused = 0; restoreIdx = 0; jumpTick++; jumpFirst = true
+                    state.ver = Classifier.version
+                    state.countryVer = Classifier.countryVersion
+                    state.focused = 0; restoreIdx = 0; jumpTick++; jumpFirst = true
                 }
                 Spacer(Modifier.weight(1f))
                 // Position and hint now sit discreetly in the header instead of above the titles

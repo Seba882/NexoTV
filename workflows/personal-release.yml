@@ -14,6 +14,7 @@ permissions:
   contents: write
 
 env:
+  APK_ASSET_NAME: NexoTV.apk
   # Signing certificate from the published pl-1.5.2-2 APK.
   EXPECTED_CERT_SHA256: 18663ab0bbdf45192108433f003cf339bbd9aaf7ad7d5a56fddfd54e2666710e
 
@@ -65,7 +66,7 @@ jobs:
             "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
-      - name: Build debug APK
+      - name: Build optimized Personal APK
         env:
           NEXOTV_RELEASE_MIN_VERSION_CODE: ${{ steps.version.outputs.minimum }}
           TMDB_KEY: ${{ secrets.TMDB_KEY }}
@@ -74,14 +75,14 @@ jobs:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           UPDATE_REPO: ${{ github.repository }}
-        run: ./gradlew --no-daemon assembleDebug
+        run: ./gradlew --no-daemon assemblePersonal
       - name: Collect APK, version and update.json
         id: pack
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_NOTES: ${{ inputs.notes }}
         run: |
-          APK_DIR=app/build/outputs/apk/debug
+          APK_DIR=app/build/outputs/apk/personal
           META="$APK_DIR/output-metadata.json"
           APK=$(jq -er '.elements | select(length == 1) | .[0].outputFile' "$META")
           APP_ID=$(jq -er '.applicationId' "$META")
@@ -92,6 +93,12 @@ jobs:
             exit 1
           fi
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+          AAPT="$(dirname "$APKSIGNER")/aapt"
+          BADGING=$("$AAPT" dump badging "$APK_DIR/$APK")
+          if grep -q '^application-debuggable' <<< "$BADGING"; then
+            echo "::error::Personal updates must not be debuggable."
+            exit 1
+          fi
           CERTIFICATES=$("$APKSIGNER" verify --print-certs "$APK_DIR/$APK")
           DIGEST=$(awk '/certificate SHA-256 digest:/ {sub(/^.*digest:[[:space:]]*/, ""); gsub(/:/, ""); print tolower($0); exit}' <<< "$CERTIFICATES")
           if [[ ! "$DIGEST" =~ ^[0-9a-f]{64}$ ]]; then
@@ -108,11 +115,11 @@ jobs:
             echo "::error::versionCode $VC must be greater than the published versionCode $PREVIOUS_CODE."
             exit 1
           fi
-          cp "$APK_DIR/$APK" ipvio-stream.apk
-          SHA=$(sha256sum ipvio-stream.apk | cut -d' ' -f1)
+          cp "$APK_DIR/$APK" "$APK_ASSET_NAME"
+          SHA=$(sha256sum "$APK_ASSET_NAME" | cut -d' ' -f1)
           TAG="pl-$NAME-$VC"
-          jq -n --argjson code "$VC" --arg name "$NAME" --arg sha "$SHA" --arg notes "$RELEASE_NOTES" \
-            '{versionCode: $code, versionName: $name, apk: "ipvio-stream.apk", sha256: $sha, notes: $notes}' > update.json
+          jq -n --argjson code "$VC" --arg name "$NAME" --arg apk "$APK_ASSET_NAME" --arg sha "$SHA" --arg notes "$RELEASE_NOTES" \
+            '{versionCode: $code, versionName: $name, apk: $apk, sha256: $sha, notes: $notes}' > update.json
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           cat update.json
       - name: Publish the release
@@ -121,5 +128,5 @@ jobs:
           RELEASE_NOTES: ${{ inputs.notes }}
           RELEASE_TAG: ${{ steps.pack.outputs.tag }}
         run: |
-          gh release create "$RELEASE_TAG" ipvio-stream.apk update.json \
+          gh release create "$RELEASE_TAG" "$APK_ASSET_NAME" update.json \
             --target "$GITHUB_SHA" --title "$RELEASE_TAG" --notes "$RELEASE_NOTES" --latest

@@ -40,13 +40,13 @@ android {
         minSdk = 24
         targetSdk = 37
         // Base code for local and upstream builds. Personal release raises it above the published build when needed.
-        versionCode = 43
+        versionCode = 45
         providers.environmentVariable("NEXOTV_RELEASE_MIN_VERSION_CODE").orNull?.let { value ->
             val minimum = value.toIntOrNull()
             require(minimum != null && minimum in 1..2_100_000_000) { "Invalid NexoTV release version code: $value" }
             versionCode = maxOf(checkNotNull(versionCode), minimum)
         }
-        versionName = "1.5.8"
+        versionName = "1.5.9"
 
         buildConfigField("String", "TMDB_KEY", "\"${secret("TMDB_KEY")}\"")
         buildConfigField("String", "OMDB_KEY", "\"${secret("OMDB_KEY")}\"")
@@ -88,6 +88,15 @@ android {
                 // Rollback: set enable = false (this one line).
                 enable = true
             }
+        }
+        // Keep the package and signer of installed personal updates, with release optimizations.
+        create("personal") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".test"
+            if (hasKeystore) signingConfig = signingConfigs.getByName("release")
+            isDebuggable = false
+            matchingFallbacks += "release"
+            optimization { enable = true }
         }
     }
     compileOptions {

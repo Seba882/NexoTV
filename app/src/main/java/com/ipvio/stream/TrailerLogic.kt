@@ -55,6 +55,13 @@ object TrailerLogic {
         for (index in 0 until ATTEMPTS) attempt(index, key, preview, lang)?.let(::add)
     }
 
+    /** Only build the page about to play. Most selections never need a second fallback. */
+    internal fun previewAttempt(n: Int, filmwebMedia: String?, key: String?, lang: String, blurEdges: Boolean): Attempt? {
+        if (n == 0) filmwebAttempt(filmwebMedia, preview = true, blurEdges = blurEdges)?.let { return it }
+        val offset = if (n > 0 && FilmwebLogic.validTrailerMedia(filmwebMedia)) 1 else 0
+        return attempt(n - offset, key, preview = true, lang = lang)
+    }
+
     // Sample the playing video only in the two edge strips. The mask leaves the centre and the subtitle line sharp.
     private const val FILMWEB_EDGE_CSS = """
         body::before,body::after {
@@ -91,6 +98,10 @@ object TrailerLogic {
 
     /** Longer wait under a category grid: there the selection moves from poster to poster (see General.trailerBrowse). */
     const val BROWSE_DELAY_MS = 6_000L
+
+    /** Keep the blank player through the next countdown and bounded trailer lookup, plus time for layout. */
+    internal fun reuseWindowMs(delayMs: Long): Long =
+        maxOf(BROWSE_DELAY_MS, delayMs + FilmwebCatalog.LOOKUP_MS) + 1_000L
 
     /** In a category, start the countdown once the selected title's artwork has loaded. */
     fun previewDelayMs(embedded: Boolean, artworkReady: Boolean): Long? = when {

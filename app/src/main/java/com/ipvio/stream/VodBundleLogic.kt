@@ -82,7 +82,13 @@ object VodBundleLogic {
 
     fun bundle(items: List<Item>, preferFirst: Boolean = false, cachedId: (Item) -> Int = { 0 }, limit: Int = Int.MAX_VALUE, checkpoint: () -> Unit = {}): Result {
         if (limit <= 0) return Result(emptyList(), emptyMap())
-        val identity = Identity(items, cachedId, checkpoint)
+        // Only a complete set of explicit movie IDs can skip cross-source name/year matching.
+        // A single missing ID, even beyond the visible shelf, needs the full ambiguity rules.
+        val allIdentified = items.withIndex().all { (index, item) ->
+            if (index and 255 == 0) checkpoint()
+            item.kind != Kind.MOVIE || item.tmdb > 0
+        }
+        val identity = if (allIdentified) null else Identity(items, cachedId, checkpoint)
         val positions = HashMap<Any, Int>()
         val out = ArrayList<Item>(minOf(limit, items.size))
         val latestByPosition = HashMap<Int, Long>()
@@ -93,13 +99,13 @@ object VodBundleLogic {
                 continue
             }
             // A shelf keeps only its displayed cards. Later entries can still upgrade any of those cards.
-            val key = identity.key(i)
+            val key = identity?.key(i) ?: i.tmdb
             val position = if (out.size < limit) positions.putIfAbsent(key, out.size) else positions[key] ?: continue
             if (position == null) out.add(i)
             else {
                 val current = out[position]
                 val latest = maxOf(latestByPosition[position] ?: current.added, i.added)
-                if (!preferFirst && LiveBundleLogic.rank(i.title, i.quality) > LiveBundleLogic.rank(current.title, current.quality)) out[position] = i
+                if (!preferFirst && i.vodRank > current.vodRank) out[position] = i
                 if (latest > out[position].added) latestByPosition[position] = latest
                 else latestByPosition.remove(position)
             }

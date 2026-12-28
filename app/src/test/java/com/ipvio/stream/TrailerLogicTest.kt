@@ -161,6 +161,29 @@ class TrailerLogicTest {
 
 
     @Test
+    fun lazyPreviewPagesKeepTheDialogOrderAndStopAfterLastFallback() {
+        val media = "https://fwcdn.pl/video/2/43202/transcoded_43202_360p_mp4.mp4"
+        val lang = TrailerLogic.langParams("pl", true)
+        for (source in listOf(media, "https://example.org/invalid.mp4", null)) {
+            for (key in listOf("dQw4w9WgXcQ", "invalid key", null)) {
+                val expected = TrailerLogic.playbackAttempts(source, key, preview = true, lang = lang, blurEdges = true)
+                for (index in -1..expected.size) {
+                    assertEquals(expected.getOrNull(index), TrailerLogic.previewAttempt(index, source, key, lang, blurEdges = true))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun idlePlayerCanSurviveTheNextCountdownAndSlowFilmwebLookup() {
+        for (delay in listOf(TrailerLogic.PREVIEW_DELAY_MS, TrailerLogic.BROWSE_DELAY_MS)) {
+            val timeout = TrailerLogic.reuseWindowMs(delay)
+            assertTrue(timeout > delay + FilmwebCatalog.LOOKUP_MS)
+            assertTrue(timeout <= delay + FilmwebCatalog.LOOKUP_MS + 1_000L)
+        }
+    }
+
+    @Test
     fun filmwebEdgeBlurIsLimitedToBackgroundPreviews() {
         val media = "https://fwcdn.pl/video/2/43202/transcoded_43202_360p_mp4.mp4"
         fun page(preview: Boolean, blur: Boolean) =

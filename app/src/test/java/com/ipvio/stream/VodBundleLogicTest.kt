@@ -11,6 +11,57 @@ class VodBundleLogicTest {
     private fun m(id: String, t: String, y: Int?, q: String? = null, added: Long = 0) =
         Item(id, Kind.MOVIE, t, y, "http://x/$id", null, "g", quality = q, added = added)
 
+    @Test fun rankIsStableAcrossRebuildsAndRecomputedWhenTheItemChanges() {
+        val hd = m("a", "Polska", 2025, "HD", 20).copy(tmdb = 5)
+        assertEquals(4, hd.vodRank)
+        val uhd = hd.copy(id = "b", quality = "4K", src = 1, added = 10)
+        assertEquals(7, uhd.vodRank)
+        assertEquals(5, uhd.copy(title = "Polska FHD").vodRank)
+        val sameName = hd.copy(id = "c", tmdb = 6)
+        val films = listOf(hd, sameName, uhd)
+        repeat(3) {
+            val result = VodBundleLogic.bundle(films, cachedId = { error("Explicit ID") }, limit = 1)
+            assertSame(uhd, result.list.single())
+            assertEquals(20L, result.addedAt(uhd))
+            assertEquals(listOf(uhd, sameName), VodBundleLogic.bundle(films).list)
+            assertSame(hd, VodBundleLogic.bundle(films, preferFirst = true).list.first())
+        }
+    }
+
+    @Test fun unknownIdAfterShelfLimitCanStillUpgradeFirstCard() {
+        val hd = m("a", "Polska", 2025, "HD").copy(tmdb = 5)
+        val uhd = hd.copy(id = "b", src = 1, quality = "4K", tmdb = 0)
+        val films = listOf(hd, hd.copy(id = "c", title = "Other", tmdb = 6), uhd)
+        assertSame(uhd, VodBundleLogic.bundle(films, limit = 1).list.single())
+        assertSame(hd, VodBundleLogic.bundle(films, cachedId = { 8 }, limit = 1).list.single())
+    }
+
+    @Test fun categoryPreviewRetainsOnlyTheOrderedWindowAndExactCount() {
+        val movies = List(120) { m("movie-$it", "Movie $it", 2024) }
+        val grouped = ArrayList(movies)
+        val newest = CategoryPreview(grouped, fromStart = false)
+        val recent = CategoryPreview(grouped, fromStart = true)
+        grouped.clear()
+        assertEquals(120, newest.count)
+        assertEquals(120, recent.count)
+        assertEquals(movies.takeLast(40).reversed(), newest.items)
+        assertEquals(movies.take(40), recent.items)
+        assertEquals(movies.takeLast(3).reversed(), newest.items.take(3))
+        assertEquals(0, CategoryPreview(emptyList(), fromStart = false).count)
+    }
+
+    @Test fun categoryPreviewChoosesQualityBeforeSlicingAndKeepsTheFirstPosition() {
+        val movies = List(60) { m("movie-$it", "Movie $it", 2024, "HD").copy(tmdb = it + 1) }
+        val upgrade = movies[25].copy(id = "upgrade", quality = "4K")
+        val source = movies + upgrade
+        val preview = CategoryPreview(VodBundleLogic.bundle(source).list, fromStart = false)
+        assertEquals(60, preview.count)
+        assertEquals(movies[59], preview.items.first())
+        assertEquals(upgrade, preview.items[34])
+        val history = CategoryPreview(VodBundleLogic.bundle(source, preferFirst = true).list, fromStart = true)
+        assertEquals(movies[25], history.items[25])
+    }
+
     @Test fun moviePreviewsSurviveUnscopedHomeAndRespectVisibility() {
         val all = listOf(m("one", "One", 2024), m("two", "Two", 2024).copy(src = 1))
         val caches = MovieShelfCache.Selections()

@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit
 
 /** One title match is shared by Filmweb previews, ratings and trailers. */
 object FilmwebCatalog {
-    private const val LOOKUP_MS = 4_500L
+    internal const val LOOKUP_MS = 4_500L
     private const val MISS_MS = 60_000L
     private const val HIT_MS = 3_600_000L
     private val client by lazy { Net.base.newBuilder().followRedirects(false).build() }

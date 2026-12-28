@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -270,7 +271,11 @@ object MetaRepo {
             }
         }
     }
-    private val seasons = HashMap<String, List<EpMeta>>()
+    private val seasons = ConcurrentHashMap<String, List<EpMeta>>()
+    // A card and a preview can request the same item. Check the cache again inside each lock.
+    // Details may call basic, so these locks must be independent.
+    private val basicLocks = TitleLocks()
+    private val extendedLocks = TitleLocks()
     private val gate = Semaphore(6)
     private val detailGate = Semaphore(4)
     private const val IMG = "https://image.tmdb.org/t/p/"
@@ -290,7 +295,10 @@ object MetaRepo {
     private val provFail = ConcurrentHashMap<String, Long>()
 
     /** Info from the provider (without a TMDB key). Remembered on the device, separate from the TMDB cache. */
-    suspend fun providerMeta(ctx: Context, i: Item, needAge: Boolean = false): Meta? {
+    suspend fun providerMeta(ctx: Context, i: Item, needAge: Boolean = false): Meta? =
+        withContext(Dispatchers.Default) { loadProvider(ctx, i, needAge) }
+
+    private suspend fun loadProvider(ctx: Context, i: Item, needAge: Boolean): Meta? {
         if (i.kind == Kind.LIVE || !ProviderLogic.supports(i)) return null
         val k = "P|" + key(i)
         provMem[k]?.let { return withOmdbTitle(ctx, k, i, it, needAge) }
@@ -312,14 +320,14 @@ object MetaRepo {
     private suspend fun withOmdbTitle(ctx: Context, k: String, i: Item, m: Meta, needAge: Boolean = false): Meta {
         // Ratings already stored: ask again only on the detail page for a missing age rating (see [extended])
         val hasRating = m.imdbRating != null || m.rtRating != null
-        if (Config.OMDB_KEY.isBlank() || (hasRating && (m.ageChecked || !needAge)) ||
-            // Own entry for the age check: a title asked while browsing is asked once more when it is opened
-            !omdbTried.add(if (needAge) "$k|age" else k)) return m
+        // A cancelled preview should not count as the one allowed lookup.
+        val attempt = if (needAge) "$k|age" else k
+        if (Config.OMDB_KEY.isBlank() || (hasRating && (m.ageChecked || !needAge)) || !omdbTried.add(attempt)) return m
         val q = URLEncoder.encode(MatchLogic.searchTitle(i.title), "UTF-8")
         val yr = (m.year ?: i.year?.toString())?.takeIf { it.length == 4 && i.kind == Kind.MOVIE }?.let { "&y=$it" } ?: ""
         val type = if (i.kind == Kind.SERIES) "series" else "movie"
-        val body = getNow("https://www.omdbapi.com/?apikey=${Config.OMDB_KEY}&t=$q&type=$type$yr") ?: return m
         return try {
+            val body = getNow("https://www.omdbapi.com/?apikey=${Config.OMDB_KEY}&t=$q&type=$type$yr") ?: return m
             val o = JSONObject(body)
             if (o.optString("Response") != "True") return m
             val ir = o.str("imdbRating")?.takeIf { it != "N/A" }
@@ -338,6 +346,9 @@ object MetaRepo {
             provMem[k] = nm
             save(ctx, k, nm)
             nm
+        } catch (e: CancellationException) {
+            omdbTried.remove(attempt)
+            throw e
         } catch (e: Exception) {
             m
         }
@@ -387,28 +398,13 @@ object MetaRepo {
 
     fun missed(i: Item): Boolean = key(i) in misses
 
-    private fun httpGet(url: String): String? = try {
-        client.newCall(Request.Builder().url(url).build()).execute().use { r ->
-            if (r.isSuccessful) r.body?.string() else null
-        }
-    } catch (e: Exception) {
-        null
-    }
+    private suspend fun get(url: String): String? = gate.withPermit { getNow(url) }
 
-    private suspend fun get(url: String): String? = withContext(Dispatchers.IO) {
-        gate.withPermit { httpGet(url) }
-    }
+    private suspend fun getNow(url: String): String? =
+        client.newCall(Request.Builder().url(url).build()).readMetadataBody()
 
-    private suspend fun getNow(url: String): String? = withContext(Dispatchers.IO) { httpGet(url) }
-
-    private suspend fun validationGet(url: String): String? = withContext(Dispatchers.IO) {
-        detailGate.withPermit {
-            try {
-                validationClient.newCall(Request.Builder().url(url).build()).execute().use { r ->
-                    if (r.isSuccessful) r.body?.string() else null
-                }
-            } catch (_: java.io.IOException) { null }
-        }
+    private suspend fun validationGet(url: String): String? = detailGate.withPermit {
+        validationClient.newCall(Request.Builder().url(url).build()).readMetadataBody()
     }
 
     private val collections = ConcurrentHashMap<Int, List<TmdbExtraLogic.Part>>()
@@ -422,13 +418,16 @@ object MetaRepo {
         reviews[key]?.let { return it }
         if (!enabled()) return emptyList()
         val body = getNow("https://api.themoviedb.org/3/" + (if (m.isTv) "tv" else "movie") + "/$id/reviews?api_key=${Config.TMDB_KEY}")
-        val r = ReviewsLogic.parse(body)
+        val r = withContext(Dispatchers.Default) { ReviewsLogic.parse(body) }
         if (r.isNotEmpty()) reviews[key] = r
         return r
     }
 
     /** Movies of a TMDB collection (saga), in the app language; kept in memory for this session. */
-    suspend fun collectionParts(id: Int): List<TmdbExtraLogic.Part> {
+    suspend fun collectionParts(id: Int): List<TmdbExtraLogic.Part> =
+        withContext(Dispatchers.Default) { loadCollectionParts(id) }
+
+    private suspend fun loadCollectionParts(id: Int): List<TmdbExtraLogic.Part> {
         collections[id]?.let { return it }
         if (!enabled()) return emptyList()
         val body = getNow("https://api.themoviedb.org/3/collection/$id?api_key=${Config.TMDB_KEY}&language=${Lang.tmdb()}") ?: return emptyList()
@@ -510,6 +509,14 @@ object MetaRepo {
         val k = key(i)
         memGet(k)?.let { return it.takeIf { i.tmdb <= 0 || it.tmdbId <= 0 || i.tmdb == it.tmdbId } }
         if (k in misses) return null
+        return withContext(Dispatchers.Default) {
+            basicLocks.withTitle(k) { loadBasic(ctx, i, k) }
+        }
+    }
+
+    private suspend fun loadBasic(ctx: Context, i: Item, k: String): Meta? {
+        memGet(k)?.let { return it.takeIf { i.tmdb <= 0 || it.tmdbId <= 0 || i.tmdb == it.tmdbId } }
+        if (k in misses) return null
         load(ctx, k)?.let {
             if (it.tmdbId == -1) {
                 val verified = synchronized(mem) {
@@ -550,6 +557,8 @@ object MetaRepo {
             }
             save(ctx, k, m)
             return m
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             return null
         }
@@ -744,6 +753,8 @@ object MetaRepo {
             memPut(key(i), m)
             save(ctx, key(i), m)
             m
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -774,16 +785,16 @@ object MetaRepo {
             val nm = m.copy(countries = if (list.isEmpty()) listOf("--") else list)
             memPut(k, nm)
             save(ctx, k, nm)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
         }
     }
 
-    /**
-     * [needAge] = true only on the detail page (the title was opened): only then is the age rating asked for. In 1.4.4
-     * it was asked for every title that got the focus (slideshow, billboard, rows, search), and every detail stored before
-     * counted as outdated, which made browsing slow. Elsewhere the details come without the age rating.
-     */
-    suspend fun movieDetail(ctx: Context, i: Item): MovieDetail {
+    suspend fun movieDetail(ctx: Context, i: Item): MovieDetail =
+        withContext(Dispatchers.Default) { loadMovieDetail(ctx, i) }
+
+    private suspend fun loadMovieDetail(ctx: Context, i: Item): MovieDetail {
         if (!enabled()) return MovieDetail(providerMeta(ctx, i, true), true)
         return when (val check = verifiedMovie(ctx, i)) {
             is MovieCheck.Verified -> MovieDetail(extendKnown(ctx, i, check.meta, false, true), true)
@@ -792,7 +803,17 @@ object MetaRepo {
         }
     }
 
-    suspend fun extended(ctx: Context, i: Item, rematched: Boolean = false, needAge: Boolean = false): Meta? {
+    /**
+     * [needAge] = true only on the detail page (the title was opened): only then is the age rating asked for. In 1.4.4
+     * it was asked for every title that got the focus (slideshow, billboard, rows, search), and every detail stored before
+     * counted as outdated, which made browsing slow. Elsewhere the details come without the age rating.
+     */
+    suspend fun extended(ctx: Context, i: Item, rematched: Boolean = false, needAge: Boolean = false): Meta? =
+        withContext(Dispatchers.Default) {
+            extendedLocks.withTitle(key(i)) { loadExtended(ctx, i, rematched, needAge) }
+        }
+
+    private suspend fun loadExtended(ctx: Context, i: Item, rematched: Boolean, needAge: Boolean): Meta? {
         if (!enabled()) return providerMeta(ctx, i, needAge)
         val b = basic(ctx, i) ?: return providerMeta(ctx, i, needAge)
         return extendKnown(ctx, i, b, rematched, needAge)
@@ -812,6 +833,7 @@ object MetaRepo {
         var m = b
         try {
             val o = JSONObject(body)
+            currentCoroutineContext().ensureActive()
             // Check the match: for series with more seasons in the playlist than at TMDB or a different name it was often
             // a wrong match (e.g. a popular spin-off instead of "Game of Thrones"). Then search again.
             // Alias-aware movie matches were already checked above; the legacy title-only rematch would undo them.
@@ -823,7 +845,7 @@ object MetaRepo {
                 val seasonsOk = !b.isTv || MatchLogic.seasonsFit(maxSeason, o.optInt("number_of_seasons"))
                 if (!nameOk || !seasonsOk) {
                     val better = rematch(ctx, i, b.tmdbId)
-                    if (better != null && better.tmdbId != b.tmdbId) return extended(ctx, i, rematched = true, needAge = needAge)
+                    if (better != null && better.tmdbId != b.tmdbId) return loadExtended(ctx, i, rematched = true, needAge = needAge)
                 }
             }
             val genres = ArrayList<String>()
@@ -861,6 +883,8 @@ object MetaRepo {
                 trailerKey = trailer, trailerLang = chosen?.lang, imdbId = imdb, uiLang = Lang.code(), checked = true, age = age, ageChecked = needAge || b.ageChecked,
                 keywords = kw, xmasKw = TmdbExtraLogic.isXmas(kw), collectionId = col?.optInt("id")?.takeIf { it > 0 },
                 collectionName = col?.optString("name")?.takeIf { it.isNotBlank() }, logo = logo)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
         }
         if (Config.OMDB_KEY.isNotBlank() && m.imdbId != null) {
@@ -881,6 +905,7 @@ object MetaRepo {
             } catch (e: Exception) {
             }
         }
+        currentCoroutineContext().ensureActive()
         m = m.copy(extended = true)
         memPut(key(i), m)
         save(ctx, key(i), m)
@@ -920,7 +945,7 @@ object MetaRepo {
         if (tmdbId <= 0 || !enabled()) return emptyList()
         val k = "$tmdbId|${Lang.code()}"
         tvSeasonMem[k]?.let { return it }
-        val f = File(dir(ctx), "tvs_" + k.hashCode())
+        val f = withContext(Dispatchers.IO) { File(dir(ctx), "tvs_" + k.hashCode()) }
         fun parse(body: String): List<EpisodeLogic.TmdbSeason> {
             val out = ArrayList<EpisodeLogic.TmdbSeason>()
             JSONObject(body).optJSONArray("seasons")?.let { a ->
@@ -936,7 +961,7 @@ object MetaRepo {
         }
         if (cached != null) { tvSeasonMem[k] = cached; return cached }
         val body = getNow("https://api.themoviedb.org/3/tv/$tmdbId?api_key=${Config.TMDB_KEY}&language=${Lang.tmdb()}") ?: return emptyList()
-        val res = runCatching { parse(body) }.getOrDefault(emptyList())
+        val res = withContext(Dispatchers.Default) { runCatching { parse(body) }.getOrDefault(emptyList()) }
         if (res.isNotEmpty()) {
             tvSeasonMem[k] = res
             withContext(Dispatchers.IO) { runCatching { f.writeText(body) } }
@@ -944,7 +969,10 @@ object MetaRepo {
         return res
     }
 
-    suspend fun season(tmdbId: Int, season: Int, imdbId: String?): List<EpMeta> {
+    suspend fun season(tmdbId: Int, season: Int, imdbId: String?): List<EpMeta> =
+        withContext(Dispatchers.Default) { loadSeason(tmdbId, season, imdbId) }
+
+    private suspend fun loadSeason(tmdbId: Int, season: Int, imdbId: String?): List<EpMeta> {
         val k = "$tmdbId|$season|${imdbId ?: ""}|${Lang.code()}"
         seasons[k]?.let { return it }
         val body = getNow("https://api.themoviedb.org/3/tv/$tmdbId/season/$season?api_key=${Config.TMDB_KEY}&language=${Lang.tmdb()}")
