@@ -511,7 +511,8 @@ private fun GeneralPage(ctx: Context) {
     if (TvWakeStart.supported(ctx)) {
         ToggleRow(
             "Nach Standby öffnen",
-            "NexoTV kann sich öffnen, wenn das TV-Gerät das Aufwachen meldet und NexoTV noch im Hintergrund läuft.",
+            if (TvWakeStart.fireTv(ctx)) "Fire TV meldet das Aufwachen oder die Rückkehr von HDMI. Ein Dienst mit Benachrichtigung wartet darauf. Auch ein Eingangswechsel kann die App öffnen."
+            else "NexoTV kann sich öffnen, wenn das TV-Gerät das Aufwachen meldet und NexoTV noch im Hintergrund läuft.",
             General.autoWake
         ) { on ->
             General.setAutoWake(ctx, on)
@@ -981,6 +982,7 @@ internal fun diagReportLines(ctx: Context): List<Pair<String, String>> {
         "Speicher" to (Mem.totalMb(ctx).toString() + " MB · " + listOf("wenig", "mittel", "viel")[Mem.tier(ctx)]),
         "Letzter Fehler" to err,
         "Fehler seit Start" to Diag.errorCount.toString(),
+        "Autostart" to TvWakeStart.diagnostic(ctx),
         "Log" to Diag.history.joinToString("\n") { DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(it.first)) + "  " + it.second },
         "Bildschirm wach" to (if (ScreenAwake.isOn) Lang.tr("an") + " (" + ScreenAwake.reasons + ")" else Lang.tr("aus")) +
             ScreenAwake.history.joinToString("") {

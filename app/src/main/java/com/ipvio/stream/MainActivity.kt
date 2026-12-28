@@ -39,6 +39,9 @@ import coil.Coil
 class MainActivity : ComponentActivity() {
     internal val trailerPreviews = TrailerPreviewHost()
 
+    internal var hdmiReturn = false
+        private set
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashLog.install(this)
@@ -65,7 +68,9 @@ class MainActivity : ComponentActivity() {
         MobilePrefs.apply(this)
         // Fresh start (not just a rotated/recreated screen): "Resume last watched at start" may apply again.
         // The process often lives on after quitting; the marker flag therefore stayed set from the first start and nothing was opened any more.
-        if (savedInstanceState == null) General.startupHandled = false
+        // HDMI can also mean a change of TV input. Do not start playback from it.
+        hdmiReturn = intent?.getBooleanExtra(TvWakeStart.HDMI_RETURN, false) == true
+        if (hdmiReturn || savedInstanceState == null) General.startupHandled = hdmiReturn
         // WorkManager sets up its database on first use: off the main thread, so the first screen is not delayed
         val app = applicationContext
         Thread({
@@ -94,6 +99,8 @@ class MainActivity : ComponentActivity() {
     /** Reminder tapped while the app is already running: open the channel. */
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        hdmiReturn = intent.getBooleanExtra(TvWakeStart.HDMI_RETURN, false)
+        if (hdmiReturn) General.startupHandled = true
         intent.getStringExtra(Reminders.EXTRA_CH)?.let { AppNav.openChannel = it }
     }
 
@@ -126,13 +133,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        TvWakeStart.activityResumed = true
+        TvWakeStart.onResume(this)
         // After standby or app switch set the window flag again in case the system dropped it
         ScreenAwake.apply()
     }
 
     override fun onPause() {
-        TvWakeStart.activityResumed = false
+        hdmiReturn = false
+        TvWakeStart.onPause()
         super.onPause()
     }
 
