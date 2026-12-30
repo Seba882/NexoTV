@@ -8,6 +8,13 @@ import org.junit.Test
 
 /** #15: trailer ids are checked before they go into the embed page (pure, no Android). */
 class TrailerLogicTest {
+    @Test fun expandOnlyTheVisiblePreviewOfTheCurrentTitle() {
+        val page = TrailerLogic.PreviewPage(17, "movie:123")
+        assertTrue(page.canExpand("movie:123", true))
+        assertFalse(page.canExpand("movie:123", false))
+        assertFalse(page.canExpand("movie:124", true))
+    }
+
 
     @Test
     fun validYoutubeIds_areAccepted() {

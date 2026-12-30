@@ -94,9 +94,10 @@ internal fun <T : Any> cachedMovieWork(
     cache: LastResults<T>, input: Any, options: Any, dispatcher: CoroutineDispatcher = VodBundle.worker,
     build: (() -> Unit) -> T,
 ): T? {
-    cache.peek(input, options)?.let { return it }
-    val pending = remember(cache, CatalogueInput(input), options) { mutableStateOf<T?>(null) }
-    LaunchedEffect(pending) {
+    // A cache eviction must not unmount the focused content. Keep only the current calculation
+    // for this composable, dropping it immediately on a change of input, options or screen.
+    val pending = remember(cache, CatalogueInput(input), options) { mutableStateOf(cache.peek(input, options)) }
+    if (pending.value == null) LaunchedEffect(pending) {
         pending.value = withContext(dispatcher) {
             cache.get(input, options) { build { ensureActive() }.also { ensureActive() } }
         }

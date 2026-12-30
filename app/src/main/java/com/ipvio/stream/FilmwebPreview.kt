@@ -17,10 +17,10 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun rememberFilmwebPreview(item: Item, year: Int?, dwellMs: Long = 0): FilmwebLogic.Preview? {
     if (item.kind == Kind.LIVE || DemoMode.active) return null
+    val ctx = LocalContext.current.applicationContext
     var preview by remember(item.id, year) { mutableStateOf(FilmwebCatalog.cachedPreview(item, year)) }
     LaunchedEffect(item.id, year) {
-        if (preview == null && dwellMs > 0) delay(dwellMs)
-        preview = FilmwebCatalog.preview(item, year)
+        preview = FilmwebCatalog.preview(ctx, item, year, dwellMs)
     }
     return preview
 }
@@ -32,6 +32,9 @@ internal fun rememberFilmwebRating(item: Item, year: Int?, dwellMs: Long = 0): D
     var rating by remember(item.id, year) { mutableStateOf(Filmweb.cached(item, year)) }
     LaunchedEffect(item.id, year) {
         if (rating == null) {
+            Filmweb.loadRatings(ctx)
+            rating = Filmweb.cached(item, year)
+            if (rating != null) return@LaunchedEffect
             if (dwellMs > 0) delay(dwellMs)
             Filmweb.fetch(ctx, item, year)
             rating = Filmweb.cached(item, year)

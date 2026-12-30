@@ -482,3 +482,10 @@ Format used by `behaviour-check.sh`: one line `- Marker: \`text\` in \`path\`` p
 - Marker: `cachedMovieWork(CatFolderCache.v, source, options` in `app/src/main/java/com/ipvio/stream/CategoriesScreen.kt`
 - Marker: `if (Look.motion == 0 || DevicePerf.singleCatalogueLayer)` in `app/src/main/java/com/ipvio/stream/Billboard.kt`
 - Test steps: return to Categories several times with a large playlist. Open a category, focus a film and move right while its trailer is playing. The next poster should take focus and the old trailer should stop. Open full details to see the available cast and recommendations.
+
+### B-061 Returning to Movies and expanding a trailer (T-115)
+
+- Expected: a cached rating and preview can reappear after a restart. An incoming banner keeps the same header controls. The highlighted movie stays in place during a background refresh when the displayed movies remain available in the same selection.
+- Marker: `visibleMovieShelf(previous, cards, focused, display.data.byId)` in `app/src/main/java/com/ipvio/stream/HomeScreen.kt`
+- Marker: `if (!page.canExpand(itemId, TrailerHole.shown(page))` in `app/src/main/java/com/ipvio/stream/TrailerPreview.kt`
+- Test steps: open Movies during startup, focus a movie while another list finishes loading, then leave its row. Verify that the title and poster agree. Open details twice across a restart. Press Trailer during playback, then Back. Playback should continue at the same point. Repeat with automatic previews disabled and verify that the trailer opens inside the app.

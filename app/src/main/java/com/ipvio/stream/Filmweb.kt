@@ -33,6 +33,10 @@ object Filmweb {
         }
     }
 
+    suspend fun loadRatings(c: Context) {
+        if (mem == null) withContext(Dispatchers.IO) { load(c.applicationContext) }
+    }
+
     /** Known rating of this title, or null (not asked yet, or nothing found). */
     fun cached(item: Item, year: Int?): Double? =
         FilmwebLogic.cacheKey(item.kind, item.title, year)?.let { mem?.get(it)?.toDoubleOrNull() }

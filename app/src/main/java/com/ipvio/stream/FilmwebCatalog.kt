@@ -1,6 +1,8 @@
 package com.ipvio.stream
 
+import android.content.Context
 import android.os.SystemClock
+import kotlinx.coroutines.delay
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -47,12 +49,25 @@ object FilmwebCatalog {
 
     fun cachedPreview(item: Item, year: Int?): FilmwebLogic.Preview? = key(item, year)?.let(previews::cached)
 
-    suspend fun preview(item: Item, year: Int?): FilmwebLogic.Preview? {
+    suspend fun preview(ctx: Context, item: Item, year: Int?, dwellMs: Long): FilmwebLogic.Preview? {
         val key = key(item, year) ?: return null
-        val deadline = SystemClock.elapsedRealtime() + LOOKUP_MS
+        val deadline = SystemClock.elapsedRealtime() + LOOKUP_MS + dwellMs
         return previews.find(key, deadline) {
+            val diskKey = "filmweb|$key"
+            val saved = withContext(Dispatchers.IO) {
+                val record = PreviewStore.inFiles(ctx.filesDir).read(diskKey) ?: return@withContext null
+                val id = record.substringBefore('|').toIntOrNull() ?: return@withContext null
+                FilmwebLogic.preview(record.substringAfter('|'), id)
+            }
+            if (saved != null) return@find saved
+            if (dwellMs > 0) delay(dwellMs)
             val hit = title(item, year, key, deadline) ?: return@find null
-            withContext(Dispatchers.IO) { FilmwebLogic.preview(get(FilmwebLogic.previewUrl(hit.id), "application/json", deadline), hit.id) }
+            withContext(Dispatchers.IO) {
+                val body = get(FilmwebLogic.previewUrl(hit.id), "application/json", deadline)
+                FilmwebLogic.preview(body, hit.id)?.also {
+                    PreviewStore.inFiles(ctx.filesDir).write(diskKey, "${hit.id}|$body")
+                }
+            }
         }
     }
 

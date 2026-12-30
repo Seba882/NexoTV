@@ -361,9 +361,18 @@ object MetaRepo {
     private val previewLogos = PreviewLogoPaths()
     internal fun titleLogo(m: Meta?): String? = m?.let { previewLogos.path(it, Lang.code()) }
 
-    internal suspend fun preloadLogoPath(m: Meta): String? {
+    internal suspend fun storedLogoPath(ctx: Context, m: Meta, lang: String): String? {
+        if (!previewLogos.needsLookup(m, lang)) return previewLogos.path(m, lang)
+        val key = PreviewStore.logoKey(m.tmdbId, m.isTv, lang)
+        val path = withContext(Dispatchers.IO) { PreviewStore.inFiles(ctx.filesDir).read(key) } ?: return null
+        previewLogos.put(m, lang, path)
+        return path
+    }
+
+    internal suspend fun preloadLogoPath(ctx: Context, m: Meta): String? {
         val lang = Lang.code()
         if (!enabled() || !previewLogos.needsLookup(m, lang)) return previewLogos.path(m, lang)
+        storedLogoPath(ctx, m, lang)?.let { return it }
         val type = if (m.isTv) "tv" else "movie"
         val url = "https://api.themoviedb.org/3/$type/${m.tmdbId}/images?api_key=${Config.TMDB_KEY}&include_image_language=$lang,en,null"
         val body = validationClient.newCall(Request.Builder().url(url).build()).readPreviewResponse()?.body ?: return null
@@ -374,7 +383,11 @@ object MetaRepo {
             logoFrom(logos, lang).orEmpty()
         } ?: return null
         previewLogos.put(m, lang, path)
-        return path.ifBlank { null }
+        if (path.isBlank()) return null
+        withContext(Dispatchers.IO) {
+            PreviewStore.inFiles(ctx.filesDir).write(PreviewStore.logoKey(m.tmdbId, m.isTv, lang), path)
+        }
+        return path
     }
 
     private fun logoFrom(logos: org.json.JSONArray?, language: String): String? =
@@ -386,6 +399,11 @@ object MetaRepo {
         val m = memGet(k) ?: slim[k] ?: (if (!enabled() || k in misses) provMem["P|$k"] else null)
         // A shared title/year cache must not supply a different provider's explicit TMDB ID.
         m?.takeIf { i.tmdb <= 0 || it.tmdbId <= 0 || i.tmdb == it.tmdbId }
+    }
+
+    /** Safe first frame while the verified movie's full record is read from disk. */
+    internal fun cachedVerifiedMovie(item: Item): Meta? = cached(item)?.takeIf {
+        !it.isTv && it.tmdbId > 0 && it.matchVersion >= DETAIL_MATCH_V && it.uiLang == Lang.code()
     }
 
     /** Catalogue identity reads the lightweight cache without changing the full metadata LRU order. */

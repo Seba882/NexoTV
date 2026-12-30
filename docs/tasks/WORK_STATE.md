@@ -7,6 +7,8 @@ The former log is kept unchanged in `docs/tasks/WORK_STATE-history.md`. Do not a
 
 ## Current task
 
+2026-12-16. [Movie previews, focus and trailer playback](T-115-movie-previews.md) covers reopening a title, a second playlist arriving during navigation and in-place trailer expansion.
+
 2026-12-16. [TV catalogue navigation](T-113-tv-catalogue-navigation.md) covers repeat category visits and moving the selection during a playing cinema preview. Physical TV validation remains open.
 
 2026-12-15. [Large library and trailer memory](T-112-shield-memory-pressure.md) covers emulator comparisons with a synthetic XMLTV guide and preview playback during memory pressure. Reproduction of the reported physical Shield exit is pending.

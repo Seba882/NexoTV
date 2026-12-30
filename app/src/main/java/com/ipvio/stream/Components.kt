@@ -43,7 +43,8 @@ fun rememberMetaState(item: Item): MetaState {
     var done by remember(item.id) {
         mutableStateOf(m != null || !MetaRepo.enabled() || item.kind == Kind.LIVE || MetaRepo.missed(item))
     }
-    LaunchedEffect(item.id, matchRevision) {
+    // A cold start can finish reading the saved poster, score and logo during the scroll delay.
+    LaunchedEffect(item.id, matchRevision, MetaRepo.indexLoaded) {
         // A corrected match must replace the older poster/logo when returning from details.
         val corrected = MetaRepo.cached(item)
         if (corrected != null && corrected.tmdbId != m?.tmdbId) { m = corrected; done = true }

@@ -18,7 +18,9 @@ object TrailerLogic {
     data class Attempt(val baseUrl: String, val html: String, val filmweb: Boolean = false)
 
     /** Identify messages from the current document when several trailers use the same WebView. */
-    internal class PreviewPage(id: Long) {
+    internal class PreviewPage(id: Long, private val itemId: String? = null) {
+        fun canExpand(selectedId: String, shown: Boolean) = shown && selectedId == itemId
+
         private val prefix = "NEXO_PREVIEW_$id "
 
         fun html(way: Attempt): String = way.html.replace("console.log('IPVIO_", "console.log('${prefix}IPVIO_")
@@ -64,6 +66,7 @@ object TrailerLogic {
 
     // Sample the playing video only in the two edge strips. The mask leaves the centre and the subtitle line sharp.
     private const val FILMWEB_EDGE_CSS = """
+        body.expanded::before,body.expanded::after { display:none }
         body::before,body::after {
             content:""; position:absolute; z-index:1; pointer-events:none;
             -webkit-backdrop-filter:blur(1.2vw); backdrop-filter:blur(1.2vw);
