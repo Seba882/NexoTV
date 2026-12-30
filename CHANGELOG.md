@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Reuse saved film previews and prefetched logo paths after a restart. Show stored ratings before waiting for network lookups.
+- Keep the Movies header and highlighted cards in place during background catalogue updates.
+- Expand a playing trailer in place and return with Back. Manual playback stays in the app unless the viewer explicitly opens the external player.
 - Fire TV can keep listening for standby and HDMI wake events after Android frees the catalogue process. The existing standby setting controls the service and its notification.
 - TV startup now waits briefly for the launcher and records its last result in Diagnostics.
 

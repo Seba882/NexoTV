@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.sp
 import coil.Coil
 import coil.ImageLoader
 import coil.memory.MemoryCache
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import coil.size.Scale
@@ -53,17 +54,33 @@ private fun logoKey(path: String) = "tmdb-title-w500:$path"
 private fun ImageLoader.logoInMemory(path: String): Bitmap? =
     memoryCache?.get(MemoryCache.Key(logoKey(path)))?.bitmap
 
-private suspend fun ImageLoader.loadLogo(context: Context, path: String): Bitmap? =
+private suspend fun ImageLoader.loadLogo(context: Context, path: String, localOnly: Boolean = false): Bitmap? =
     logoLocks.withTitle(path) {
         logoInMemory(path)?.let { return@withTitle it }
         val request = ImageRequest.Builder(context)
             .data("https://image.tmdb.org/t/p/w500$path")
             .memoryCacheKey(logoKey(path))
+            .networkCachePolicy(if (localOnly) CachePolicy.DISABLED else CachePolicy.ENABLED)
             .size(500, 200).scale(Scale.FIT)
             .build()
         val result = execute(request) as? SuccessResult
         (result?.drawable as? BitmapDrawable)?.bitmap
     }
+
+/** A banner can be focused before full metadata or the neighbour prefetch finishes. */
+@Composable
+internal fun rememberTitleLogo(meta: Meta?): String? {
+    if (meta == null || !General.titleLogo || DemoMode.active) return null
+    MetaRepo.titleLogo(meta)?.let { return it }
+    if (meta.extended || meta.tmdbId <= 0) return null
+    val ctx = LocalContext.current.applicationContext
+    val language = Lang.code()
+    var saved by remember(meta.tmdbId, meta.isTv, language) { mutableStateOf<String?>(null) }
+    LaunchedEffect(meta.tmdbId, meta.isTv, language) {
+        saved = MetaRepo.storedLogoPath(ctx, meta, language)
+    }
+    return saved
+}
 
 /** The text sets the layout and is also the accessible name, even when a logo is shown. */
 @Composable
@@ -78,9 +95,11 @@ internal fun CatalogueTitle(
         val loader = Coil.imageLoader(context)
         var image by remember(loader, path) { mutableStateOf(loader.logoInMemory(path)) }
         if (image == null) LaunchedEffect(loader, path) {
-            // Memory hits draw in the first frame. Skip cold loads for titles passed with a held remote key.
-            delay(100)
-            image = loader.loadLogo(context, path)
+            // Only a network miss waits for the remote to settle.
+            image = loader.loadLogo(context, path, localOnly = true) ?: run {
+                delay(100)
+                loader.loadLogo(context, path)
+            }
         }
         image
     } else null
@@ -128,7 +147,7 @@ internal fun PrefetchTitleLogos(
                     if (meta == null) { pending = true; continue }
                     prefetchSlot.withPermit {
                         if (Mem.heapTight() || Mem.trimTick != trim) return@collectLatest
-                        val path = MetaRepo.preloadLogoPath(meta) ?: return@withPermit
+                        val path = MetaRepo.preloadLogoPath(context, meta) ?: return@withPermit
                         if (!requested.add(path) || loader.logoInMemory(path) != null) return@withPermit
                         loader.loadLogo(context, path)
                     }

@@ -62,7 +62,7 @@ object Billboard {
     fun mark(item: Item) {
         if (item.kind == Kind.LIVE) return
         cardFocus = true
-        if (focused?.id != item.id) focused = item
+        if (focused !== item) focused = item
     }
 }
 
@@ -192,7 +192,7 @@ private fun BillboardInfo(preview: State<BillboardData>, modifier: Modifier) {
             // description at most two lines. Otherwise it runs into the row title.
             val title = ShowName.of(c.title)
             val tsz = if (title.length <= 24) 84 else if (title.length <= 34) 66 else 54
-            CatalogueTitle(title, MetaRepo.titleLogo(m), tsz, dpx(560), dpx(96), lines = 1, lineHeight = 84)
+            CatalogueTitle(title, rememberTitleLogo(m), tsz, dpx(560), dpx(96), lines = 1, lineHeight = 84)
             HeroMetaLine(c, visibleMeta, filmwebRating = filmwebRating)
             visibleMeta?.overview?.takeIf { it.isNotBlank() }?.let {
                 Text(raw = true, text = TitleText.short(it, 170), color = Tok.TextMid, fontSize = spx(20), lineHeight = spx(29), maxLines = 2, overflow = TextOverflow.Ellipsis)

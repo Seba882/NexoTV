@@ -131,7 +131,8 @@ private class HomeData(
     val categoryGenres = LastResults<Map<String, List<Item>>>()
 }
 
-private val LocalHomeCards = staticCompositionLocalOf<LastResults<List<Item>>> { error("Home cards outside HomeScreen") }
+private class HomeCards(val scope: Any, val data: HomeData)
+private val LocalHomeCards = staticCompositionLocalOf<HomeCards> { error("Home cards outside HomeScreen") }
 
 private fun buildHome(base: HomeData, key: HomeCache.MetadataKey, checkpoint: () -> Unit): HomeData {
     val rm = base.rowMovies
@@ -264,12 +265,11 @@ fun HomeScreen(
     val areaK = remember(tab, areaVer, PlaylistStore.sourceNames, PlaylistMode.version) {
         if (tab in 1..2) AreaSource.sources(ctx, tab) else emptySet()
     }
-    val cachedScope = if (areaK.isEmpty()) null else AreaCache.peek(allRaw, tab, areaK)
-    val scopedItems = if (areaK.isEmpty()) null else key(tab, areaK) {
-        val scoped by produceState<Pair<List<Item>, List<Item>>?>(null, allRaw) {
-            value = allRaw to withContext(VodBundle.worker) { AreaCache.get(allRaw, tab, areaK) }
+    val scopedItems = if (areaK.isEmpty()) null else key(tab, areaK, CatalogueInput(allRaw)) {
+        val scoped by produceState(AreaCache.peek(allRaw, tab, areaK)) {
+            if (value == null) value = withContext(VodBundle.worker) { AreaCache.get(allRaw, tab, areaK) }
         }
-        cachedScope ?: scoped?.takeIf { it.first === allRaw }?.second
+        scoped
     }
     val all = if (areaK.isEmpty()) allRaw else scopedItems.orEmpty()
     val loadingScope = areaK.isNotEmpty() && allRaw.isNotEmpty() && scopedItems == null
@@ -294,7 +294,8 @@ fun HomeScreen(
         cachedMovieWork(HomeCache.base, all, baseKey) { checkpoint -> buildHomeBase(all, order, noAdult, checkpoint) }
     }
     val freshShelves = if (base != null && showCatalogueRows) {
-        HomeCache.movieShelves.get(allRaw, MovieShelfCache.Selection(areaK, noAdult, privateVersion, Profiles.active))
+        val selection = MovieShelfCache.Selection(areaK, noAdult, privateVersion, Profiles.active)
+        remember(CatalogueInput(allRaw), selection) { HomeCache.movieShelves.get(allRaw, selection) }
     } else null
     val metadataVersion = ver
     val metadataKey = HomeCache.MetadataKey(wantIpvio, metadataVersion, trend, General.bundleVod, General.ownTags,
@@ -330,7 +331,7 @@ fun HomeScreen(
     val retained = remember(
         Profiles.active, PlaylistStore.active, PlaylistStore.shownUrls(ctx), PlaylistMode.version, areaK,
         LangFilter.version, Parental.version, noAdult, privateVersion, IgnoredGroups.version,
-        DeadLinks.hide, if (DeadLinks.hide) DeadLinks.version else 0, wantIpvio, metadataKey.bundle, metadataKey.tags, Mem.trimTick,
+        DeadLinks.hide, if (DeadLinks.hide) DeadLinks.version else 0, wantIpvio, metadataKey.bundle, metadataKey.tags, showCatalogueRows,
     ) { arrayOfNulls<DisplayCatalogue>(1) }
     val previousDisplay = retained[0]?.takeIf { showCatalogueRows && (all.isNotEmpty() || loadingScope) }
     val previousCatalogue = previousDisplay?.data
@@ -353,7 +354,9 @@ fun HomeScreen(
     // Provider categories follow the order / ignore settings of the category page. Only re-sorts the map keys when
     // CatOrder or IgnoredGroups change (cheap, not per recomposition); genre groups keep their own order.
     val genreVersion = catalogue.genreVersion.takeIf { wantIpvio }
-    val genreRows = genreVersion != null
+    // Replacing provider groups with genres while the remote is inside one removes its focus target.
+    var providerFocus by remember(tab, retained) { mutableStateOf<String?>(null) }
+    val genreRows = genreVersion != null && providerFocus == null
     val movieG = remember(catalogue, genreRows, catVer, ignVer) { orderedGroups(if (genreRows) catalogue.movieG else catalogue.rowMovieP, genreRows, CatOrder.MOVIE, Kind.MOVIE) }
     val seriesG = remember(catalogue, genreRows, catVer, ignVer) { orderedGroups(if (genreRows) catalogue.seriesG else catalogue.rowSeriesP, genreRows, CatOrder.SERIES, Kind.SERIES) }
     val topM = catalogue.topM
@@ -393,7 +396,10 @@ fun HomeScreen(
             summary
         } ?: movieShelves.visibleRecent.peek(movieShelves, displayOptions)
     }
-    val (movieTotal, newMovies) = movieSummary ?: (0 to emptyList())
+    // Bridge a playlist refresh only within the same profile, sources and visibility settings.
+    val lastSummary = remember(retained, showMovieRows) { arrayOfNulls<Pair<Int, List<Item>>>(1) }
+    if (movieSummary != null || movies.isEmpty()) SideEffect { lastSummary[0] = movieSummary }
+    val (movieTotal, newMovies) = movieSummary ?: lastSummary[0]?.takeIf { movies.isNotEmpty() } ?: (0 to emptyList())
     val newSeries = if ((tab == 0 || tab == 2) && rowSeries.isNotEmpty()) {
         val recent by produceState<Pair<List<Item>, List<Item>>?>(null, rowSeries) {
             value = rowSeries to withContext(VodBundle.worker) { RecentSortLogic.newestN(rowSeries, 40) { it.added } }
@@ -815,7 +821,7 @@ fun HomeScreen(
                 // Download/parse without a shown list: loading screen with progress (and possibly language selection)
                 // On the settings tab only when a language choice is waiting: a mode switch re-parses the stored copy (heavy)
                 // and would otherwise unmount the settings, which then reopen on their first page
-                PlaylistStore.loading && all.isEmpty() && PlaylistStore.heavy && (!keepSettings || PlaylistStore.langAsk != null) -> PlaylistLoadingOverlay()
+                PlaylistStore.loading && all.isEmpty() && previousCatalogue == null && PlaylistStore.heavy && (!keepSettings || PlaylistStore.langAsk != null) -> PlaylistLoadingOverlay()
                 // The settings page stays mounted while the list is empty or being rebuilt (e.g. after a playlist mode switch):
                 // replacing it would drop the focus, and the next OK press could land on "Add playlist"
                 !keepSettings && previousCatalogue == null && ((PlaylistStore.loading && all.isEmpty()) || loadingScope || computing) -> SkeletonHome()
@@ -866,7 +872,7 @@ fun HomeScreen(
                 // The selected row stays in the lower half (PivotSpec); rows above are hidden so that at the top
                 // title and info of the selected title are free (billboard)
                 else -> CompositionLocalProvider(
-                    LocalHomeCards provides catalogue.cards,
+                    LocalHomeCards provides remember(retained, catalogue) { HomeCards(retained, catalogue) },
                     LocalCardGrid provides grid, LocalScrollTop provides { states[tab].scrollToItem(0) },
                     androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides (if (bbTab) pivotSpec else SmoothSpec)
                 ) { LazyColumn(Modifier.fillMaxSize().onGloballyPositioned { listTop[0] = it.positionInRoot().y }.drawWithContent {
@@ -895,8 +901,7 @@ fun HomeScreen(
                                 }
                             }
                             if (HomeEdit.active) item(key = "ebhero") { HomeEditBar(ctx, "hero") }
-                            if (ready.isNotEmpty() && HomeLayout.shown("hero")) item(key = "hero") { Hero(ready.toList(), heroH, true, onOpen, onPlayNow, header, { heroScroll(states[0]) }) { scope.launch { states[0].animateScrollToItem(0) } } }
-                            else item(key = "top") { header(Modifier) }
+                            item(key = "hero") { Hero(ready.toList(), heroH, true, onOpen, onPlayNow, header, { heroScroll(states[0]) }) { scope.launch { states[0].animateScrollToItem(0) } } }
                             val wl = wlVod
                             for (blockId in HomeLayout.order) {
                                 if (blockId == "hero") continue
@@ -957,8 +962,7 @@ fun HomeScreen(
                             val noun = if (isM) "Filme" else "Serien"
                             val kind = if (isM) Kind.MOVIE else Kind.SERIES
                             val groups = if (isM) movieG else seriesG
-                            if (ready.isNotEmpty()) item(key = "hero$tab") { Hero(ready.toList(), heroH, false, onOpen, onPlayNow, header, { heroScroll(states[tab]) }) { scope.launch { states[tab].animateScrollToItem(0) } } }
-                            else item(key = "top$tab") { header(Modifier) }
+                            item(key = "hero$tab") { Hero(ready.toList(), heroH, false, onOpen, onPlayNow, header, { heroScroll(states[tab]) }) { scope.launch { states[tab].animateScrollToItem(0) } } }
                             // Popular (trending, otherwise top rated) directly under the big picture. First row:
                             // "Show all" up = profile at the top right, left = "To list" in the picture
                             val tt = trendK
@@ -999,7 +1003,11 @@ fun HomeScreen(
                             groups.entries.take(12).forEach { (g, l) -> item(key = "G$tab$g") {
                                 val group = if (isM) MovieShelfCache.Group(g, genreRows, genreVersion ?: metadataVersion) else null
                                 ItemsRow(g, l, cardW, onOpen, cache = movieShelves?.groups, group = group,
-                                    visibleProviderGroups = movieShelves?.visibleProviderGroups?.takeUnless { genreRows }) {
+                                    visibleProviderGroups = movieShelves?.visibleProviderGroups?.takeUnless { genreRows },
+                                    onRowFocus = { focused ->
+                                        if (focused && !genreRows) providerFocus = g
+                                        else if (!focused && providerFocus == g) providerFocus = null
+                                    }) {
                                     onBrowse(BrowseReq(g, l, SORT_NEW))
                                 }
                             } }
@@ -1127,7 +1135,7 @@ private fun ItemsRow(
     upReq: FocusRequester? = null, leftReq: FocusRequester? = null,
     cache: LastResults<List<Item>>? = null, group: MovieShelfCache.Group? = null,
     visibleProviderGroups: LastResults<List<Item>>? = null,
-    prepared: List<Item>? = null, prepareSmall: Boolean = false, onAll: () -> Unit
+    prepared: List<Item>? = null, prepareSmall: Boolean = false, onRowFocus: ((Boolean) -> Unit)? = null, onAll: () -> Unit
 ) {
     // After "Show all" and back: focus the link of this row again
     val key = NavState.tab.toString() + "|" + title
@@ -1142,12 +1150,25 @@ private fun ItemsRow(
     // Picture type from "View" (default: cover); Top 10 always cover
     val st = if (style >= 0) style else if (General.cardArt == 1) CARD_LAND else CARD_POSTER
     val preferFirst = title == CAT_RECENT || title == CAT_WATCH
+    val display = LocalHomeCards.current
     val cards = prepared ?: bundledMovieCards(list, preferFirst,
-        cache = cache ?: LocalHomeCards.current, limit = HOME_ROW_CARD_LIMIT, group = group,
+        cache = cache ?: display.data.cards, limit = HOME_ROW_CARD_LIMIT, group = group,
         visibleProviderGroups = visibleProviderGroups, prepareSmall = prepareSmall)
-    if (cards.isNotEmpty()) {
-        CardRow(title, cards, st, onOpen, { PillMemory.key = key; onAll() }, RowStates.get("${NavState.tab}|$title"), headerReq, firstCard,
-            upReq = upReq, leftReq = leftReq)
+    // A refresh can reorder a shelf under a stationary highlight. Hold just its visible slice
+    // while navigating, and only if all those movies still belong to the current selection.
+    val last = remember(display.scope, key) { arrayOfNulls<List<Item>>(1) }
+    var focused by remember(key) { mutableStateOf(false) }
+    val shown = if (list.firstOrNull()?.kind == Kind.MOVIE) {
+        val previous = last[0]
+        val visible = remember(CatalogueInput(cards), focused, display) {
+            visibleMovieShelf(previous, cards, focused, display.data.byId)
+        }
+        SideEffect { last[0] = visible }
+        visible
+    } else cards
+    if (shown.isNotEmpty()) {
+        CardRow(title, shown, st, onOpen, { PillMemory.key = key; onAll() }, RowStates.get("${NavState.tab}|$title"), headerReq, firstCard,
+            upReq = upReq, leftReq = leftReq, onRowFocus = { focused = it; onRowFocus?.invoke(it) })
     }
 }
 
@@ -1236,6 +1257,18 @@ private fun Hero(
     featured: List<Item>, heroH: Dp, home: Boolean, onOpen: (Item) -> Unit, onPlay: (Item) -> Unit,
     header: @Composable (Modifier) -> Unit, scrollY: () -> Int = { 0 }, onFocusTop: () -> Unit
 ) {
+    // Keep the header in one lazy item and one composition slot while artwork arrives.
+    Box(Modifier.fillMaxWidth()) {
+        if (featured.isNotEmpty()) HeroContent(featured, heroH, home, onOpen, onPlay, scrollY, onFocusTop)
+        header(Modifier.align(Alignment.TopStart).graphicsLayer { alpha = if (TrailerHole.rect != null) 0f else 1f })
+    }
+}
+
+@Composable
+private fun HeroContent(
+    featured: List<Item>, heroH: Dp, home: Boolean, onOpen: (Item) -> Unit, onPlay: (Item) -> Unit,
+    scrollY: () -> Int, onFocusTop: () -> Unit
+) {
     val ctx = LocalContext.current
     var idx by remember { mutableIntStateOf(0) }
     LaunchedEffect(featured.size, General.heroSec) {
@@ -1267,7 +1300,6 @@ private fun Hero(
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Bg, 0.28f to Bg.copy(alpha = .9f), 0.5f to Bg.copy(alpha = .45f), 0.72f to Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Bg.copy(alpha = .55f), 0.22f to Color.Transparent, 0.62f to Color.Transparent, 0.88f to Bg.copy(alpha = .85f), 1f to Bg)))
         Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color.Transparent, Bg.copy(alpha = .35f)), radius = 2200f)))
-        header(Modifier.align(Alignment.TopStart))
         Column(
             Modifier.align(Alignment.BottomStart).padding(start = dpx(39), bottom = dpx(if (home) 34 else 26)).widthIn(max = dpx(780)),
             verticalArrangement = Arrangement.spacedBy(dpx(10))
@@ -1282,7 +1314,7 @@ private fun Hero(
                 Column(verticalArrangement = Arrangement.spacedBy(dpx(if (home) 10 else 8))) {
                     // Only the picture quality: the filter above already says movie or series
                     qualityOf(c)?.let { Kicker(it.uppercase()) }
-                    CatalogueTitle(ShowName.of(c.title), MetaRepo.titleLogo(m), if (home) 80 else 72, dpx(620), dpx(if (home) 104 else 92))
+                    CatalogueTitle(ShowName.of(c.title), rememberTitleLogo(m), if (home) 80 else 72, dpx(620), dpx(if (home) 104 else 92))
                     HeroMetaLine(c, visibleMeta, dots = !home, filmwebRating = filmwebRating, showRatings = true)
                     visibleMeta?.overview?.takeIf { it.isNotBlank() }?.let {
                         Text(raw = true, text = TitleText.short(it, 250), color = Tok.TextMid, fontSize = spx(19), lineHeight = spx(27), maxLines = 3)

@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
     /** T-049a: OK on a sports alert jumps to the game. Other keys use the Activity's normal event dispatch. */
     @android.annotation.SuppressLint("RestrictedApi") // This Activity override must delegate unhandled keys to its superclass.
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (trailerPreviews.handleKey(event)) return true
         val ok = event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == android.view.KeyEvent.KEYCODE_ENTER
         if (ok && SportAlerts.current?.game != null && SportAlerts.jumpTarget(SportAlerts.current) != null) {
             if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) SportAlerts.jump()

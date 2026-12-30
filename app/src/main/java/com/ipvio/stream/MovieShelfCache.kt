@@ -21,3 +21,12 @@ internal class MovieShelfCache {
         fun clear() = playlists.clear()
     }
 }
+
+/** Called only for the same shelf, profile and filtering options. Never hold the full source list. */
+internal fun visibleMovieShelf(
+    previous: List<Item>?, incoming: List<Item>, focused: Boolean, available: Map<String, Item>,
+): List<Item> {
+    if ((focused || incoming.isEmpty()) && !previous.isNullOrEmpty() &&
+        previous.all { it.kind == Kind.MOVIE && available[it.id] == it }) return previous
+    return incoming.take(HOME_ROW_CARD_LIMIT)
+}

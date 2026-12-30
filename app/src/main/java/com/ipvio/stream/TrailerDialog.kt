@@ -1,5 +1,8 @@
 package com.ipvio.stream
 
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.widget.FrameLayout
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ConsoleMessage
 import android.media.MediaCodecList
 import android.net.http.SslError
@@ -29,7 +32,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
@@ -56,12 +60,11 @@ private const val ATTEMPT_MS = 10_000L
  * Trailer inside the app (#15). Full screen; Back or the dialog close ends it and destroys the WebView, so no sound
  * keeps playing. Only the embed page is shown: navigation of the main frame is blocked.
  *
- * Filmweb is tried first. The available YouTube player configurations are tried next, with an external fallback if
- * embedded playback fails. [youtubeInApp] preserves the external YouTube action for the automatic trailer setting.
+ * Try Filmweb and then the embedded players. The external button is always an explicit choice.
  */
 @Composable
 fun TrailerDialog(
-    item: Item, year: Int?, key: String?, trailerLang: String?, youtubeInApp: Boolean,
+    item: Item, year: Int?, key: String?, trailerLang: String?,
     onClose: () -> Unit, onOpenExternal: () -> Unit,
 ) {
     var filmwebMedia by remember(item.id) { mutableStateOf<String?>(null) }
@@ -73,8 +76,8 @@ fun TrailerDialog(
     }
     val ui = Lang.code()
     val lang = TrailerLogic.langParams(ui, TrailerLogic.wantCaptions(trailerLang, ui))
-    val ways = remember(filmwebMedia, key, youtubeInApp, lang) {
-        TrailerLogic.playbackAttempts(filmwebMedia, key.takeIf { youtubeInApp }, lang = lang)
+    val ways = remember(filmwebMedia, key, lang) {
+        TrailerLogic.playbackAttempts(filmwebMedia, key, lang = lang)
     }
     val way = ways.getOrNull(attempt)?.takeIf { lookupDone }
     val playing = remember(item.id, way) { mutableStateOf(false) }
@@ -91,77 +94,85 @@ fun TrailerDialog(
         val buttonFocus = remember { FocusRequester() }
         LaunchedEffect(item.id) { delay(200); runCatching { buttonFocus.requestFocus() } }
         LaunchedEffect(Unit) { reportDeviceForTrailer() }
-        // No sign of playback in time: next way, or outside the app after the last one
+        // Only an explicit press of the external button may leave the application.
         LaunchedEffect(lookupDone, way) {
             if (!lookupDone) return@LaunchedEffect
-            if (way == null) {
-                external()
-                return@LaunchedEffect
-            }
+            if (way == null) return@LaunchedEffect
             delay(if (way.filmweb) TrailerLogic.FILMWEB_PLAYBACK_WAIT_MS else ATTEMPT_MS)
             if (!playing.value) {
                 Diag.report(if (way.filmweb) "Trailer: Filmweb timed out" else "Trailer: way ${attempt + 1} no playback after 10 s")
                 attempt++
             }
         }
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        // On TV a WebView drawn inside AndroidView can report playback but show a black picture.
+        // Use a native layer below the dialog controls, just as we do for the automatic preview.
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        val content = window?.findViewById<FrameLayout>(android.R.id.content)
+        Box(Modifier.fillMaxSize().background(if (way == null || content == null) Color.Black else Color.Transparent)) {
             if (!lookupDone) Spinner(Accent2, Modifier.align(Alignment.Center).size(48.dp))
+            if (lookupDone && (way == null || content == null)) Text("Keine Treffer", modifier = Modifier.align(Alignment.Center), color = Color.White)
             // Every way gets a new WebView; the old one is destroyed.
-            if (way != null) androidx.compose.runtime.key(way) {
+            if (way != null && content != null) androidx.compose.runtime.key(way) {
                 val n = attempt
                 val source = if (way.filmweb) "Filmweb" else "YouTube way ${n + 1}"
-                val holder = remember { arrayOfNulls<WebView>(1) }
-                DisposableEffect(Unit) {
+                DisposableEffect(content) {
+                    var rendererGone = false
+                    val player = WebView(content.context).apply {
+                        isFocusable = false
+                        isFocusableInTouchMode = false
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.mediaPlaybackRequiresUserGesture = false
+                        webViewClient = object : WebViewClient() {
+                            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                                rendererGone = true
+                                content.removeView(view)
+                                view.destroy()
+                                if (attempt == n) attempt = ways.size
+                                return true
+                            }
+                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean =
+                                request?.isForMainFrame != false
+                            // Diagnostics for the black-picture trailers (T-032): codes only, no addresses
+                            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                                Diag.report("Trailer: WebView error ${error?.errorCode} (main page=${request?.isForMainFrame != false})")
+                            }
+                            // Same behaviour as the default (connection is refused); only reports the reason
+                            override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                                Diag.report("Trailer: SSL error ${error?.primaryError}")
+                                handler?.cancel()
+                            }
+                            override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) {
+                                Diag.report("Trailer: HTTP ${errorResponse?.statusCode} (main page=${request?.isForMainFrame == true})")
+                            }
+                        }
+                        // Player errors/states of the embed page; only lines of TrailerLogic.diagLine are written down
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onConsoleMessage(m: ConsoleMessage?): Boolean {
+                                val msg = m?.message()
+                                TrailerLogic.diagLine(msg)?.let { Diag.report("$it ($source)") }
+                                if (TrailerLogic.isPlaying(msg)) playing.value = true
+                                when {
+                                    way.filmweb && TrailerLogic.isFilmwebError(msg) -> if (attempt == n) attempt++
+                                    TrailerLogic.isVideoBlocked(TrailerLogic.playerError(msg)) -> if (attempt == n) attempt = ways.size
+                                    TrailerLogic.isEnded(msg) -> onClose()
+                                }
+                                return true
+                            }
+                        }
+                        Diag.report("Trailer: $source started")
+                    }
+                    content.addView(player, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                    player.loadDataWithBaseURL(way.baseUrl, way.html, "text/html", "utf-8", null)
                     onDispose {
-                        holder[0]?.let { w -> w.stopLoading(); w.loadUrl("about:blank"); w.destroy() }
-                        holder[0] = null
+                        if (!rendererGone) {
+                            content.removeView(player)
+                            player.stopLoading()
+                            player.destroy()
+                        }
                     }
                 }
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            isFocusable = false
-                            isFocusableInTouchMode = false
-                            setBackgroundColor(android.graphics.Color.BLACK)
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.mediaPlaybackRequiresUserGesture = false
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean =
-                                    request?.isForMainFrame != false
-                                // Diagnostics for the black-picture trailers (T-032): codes only, no addresses
-                                override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-                                    Diag.report("Trailer: WebView error ${error?.errorCode} (main page=${request?.isForMainFrame != false})")
-                                }
-                                // Same behaviour as the default (connection is refused); only reports the reason
-                                override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
-                                    Diag.report("Trailer: SSL error ${error?.primaryError}")
-                                    handler?.cancel()
-                                }
-                                override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) {
-                                    Diag.report("Trailer: HTTP ${errorResponse?.statusCode} (main page=${request?.isForMainFrame == true})")
-                                }
-                            }
-                            // Player errors/states of the embed page; only lines of TrailerLogic.diagLine are written down
-                            webChromeClient = object : WebChromeClient() {
-                                override fun onConsoleMessage(m: ConsoleMessage?): Boolean {
-                                    val msg = m?.message()
-                                    TrailerLogic.diagLine(msg)?.let { Diag.report("$it ($source)") }
-                                    if (TrailerLogic.isPlaying(msg)) playing.value = true
-                                    when {
-                                        way.filmweb && TrailerLogic.isFilmwebError(msg) -> if (attempt == n) attempt++
-                                        TrailerLogic.isVideoBlocked(TrailerLogic.playerError(msg)) -> external()
-                                    }
-                                    return true
-                                }
-                            }
-                            Diag.report("Trailer: $source started")
-                            loadDataWithBaseURL(way.baseUrl, way.html, "text/html", "utf-8", null)
-                            holder[0] = this
-                        }
-                    },
-                )
             }
             // Fallback (19 Nov feedback: black picture, no sound on some titles): the same trailer in YouTube
             PillButton(Lang.tr("Im YouTube öffnen"), modifier = Modifier.align(Alignment.TopEnd).padding(24.dp).focusRequester(buttonFocus), light = true) { external() }

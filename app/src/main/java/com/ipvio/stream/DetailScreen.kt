@@ -153,10 +153,12 @@ private fun DetailScreenFull(
     val fullDetails = !embedded || showActions
     val verifyMovie = fullDetails && item.kind == Kind.MOVIE && MetaRepo.enabled()
     // Do not briefly show an old, unverified movie's artwork or logo while its match is being checked.
-    var meta by remember(item.id, verifyMovie) { mutableStateOf(if (verifyMovie) null else MetaRepo.cached(item)) }
+    var meta by remember(item.id, item.tmdb, verifyMovie) {
+        mutableStateOf(if (verifyMovie) MetaRepo.cachedVerifiedMovie(item) else MetaRepo.cached(item))
+    }
     var metaDone by remember(item.id) { mutableStateOf(!MetaRepo.usable(item) || item.kind == Kind.LIVE) }
     var allowFilmweb by remember(item.id, verifyMovie) { mutableStateOf(!verifyMovie) }
-    LaunchedEffect(item.id, fullDetails) {
+    LaunchedEffect(item.id, item.tmdb, fullDetails) {
         if (verifyMovie) {
             val result = MetaRepo.movieDetail(ctx, item)
             meta = result.meta
@@ -459,13 +461,17 @@ private fun DetailScreenFull(
     val touchInput = LocalInputModeManager.current.inputMode == InputMode.Touch
     val headerTop by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
     var trailerPaused by remember(item.id) { mutableStateOf(false) }
-    var trailerMenu by remember { mutableStateOf(false) }
     var trailerInApp by remember(item.id) { mutableStateOf(false) }
     // T-080: the trailer is really on the screen (the WebView has reported playback)
     // "Trailer behind the page": the page stays as it is, the video takes the backdrop's place (top right)
     val behind = General.trailerBehind || embedded
     val trailerPlaying = TrailerHole.rect != null
     val trailerVisible = trailerPlaying && !behind
+    val showTrailer = {
+        if (activityOf(ctx)?.trailerPreviews?.expand(item.id) != true) trailerInApp = true
+    }
+    if (trailerInApp) TrailerDialog(item, previewYear, meta?.trailerKey, meta?.trailerLang,
+        onClose = { trailerInApp = false }, onOpenExternal = { openTrailer(ctx, meta?.trailerKey, item.title) })
     Box(Modifier.fillMaxSize().holeBackground(Bg)) {
         // Round 15: layout like the big picture of the home screen (image on the right, faded into the background at the left and bottom)
         // 17c: calm background image (the constant zoom cost too much computing time on the Fire TV)
@@ -526,7 +532,7 @@ private fun DetailScreenFull(
                             Kicker(kindLabel(item.kind), raw = false)
                             qualityOf(item)?.let { PreviewQualityBadge(it) }
                         }
-                        if (!trailerVisible) CatalogueTitle(ShowName.of(item.title), MetaRepo.titleLogo(meta), 84, dpx(620), dpx(104))
+                        if (!trailerVisible) CatalogueTitle(ShowName.of(item.title), rememberTitleLogo(meta), 84, dpx(620), dpx(104))
                         if (!trailerVisible) HeroMetaLine(item, visibleMeta, filmwebRating = filmwebRating)
                         // Tracks of the file read from its header (T-033, issue #24); series: first episode of the shown season
                         if (showActions && item.kind != Kind.LIVE && !DemoMode.active && !trailerVisible) playUrl?.let { ProbeLine(it) }
@@ -574,6 +580,7 @@ private fun DetailScreenFull(
                         ) {
                             val bh = 44
                             Row(Modifier.onFocusChanged { topRowFocused = it.hasFocus }, horizontalArrangement = Arrangement.spacedBy(dpx(12))) {
+                                if (trailerVisible) HeroButton("Trailer", AIcon.Play, false, Modifier, bh, showTrailer)
                                 if (trailerVisible) HeroButton(if (trailerPaused) "Trailer weiter" else "Trailer stoppen", if (trailerPaused) AIcon.Play else AIcon.Close, false, Modifier, bh) { trailerPaused = !trailerPaused }
                                 if (resume != null) {
                                     val oneSeason = seasons.size <= 1
@@ -604,15 +611,7 @@ private fun DetailScreenFull(
                                 val fav = Library.isFav(item.id)
                                 HeroButton(if (fav) "Favorit" else "Zu Favoriten", if (fav) AIcon.HeartFilled else AIcon.Heart, false, Modifier, bh) { Library.toggleFav(ctx, item.id) }
                                 if (trailerOk) HeroButton(if (trailerPaused) "Trailer weiter" else "Trailer stoppen", if (trailerPaused) AIcon.Play else AIcon.Close, false, Modifier, bh) { trailerPaused = !trailerPaused }
-                                HeroButton("Trailer", AIcon.Play, false, Modifier, bh) {
-                                    if (General.trailerPreview) trailerInApp = true else trailerMenu = true
-                                }
-                                if (trailerMenu) OptionPopup(listOf("In der App abspielen", "Mit YouTube öffnen"), -1, { trailerMenu = false }) { i ->
-                                    trailerMenu = false
-                                    if (i == 0) trailerInApp = true else openTrailer(ctx, meta?.trailerKey, item.title)
-                                }
-                                if (trailerInApp) TrailerDialog(item, previewYear, meta?.trailerKey, meta?.trailerLang, youtubeInApp = !General.trailerPreview,
-                                    onClose = { trailerInApp = false }, onOpenExternal = { openTrailer(ctx, meta?.trailerKey, item.title) })
+                                HeroButton("Trailer", AIcon.Play, false, Modifier, bh, showTrailer)
                                 // Other qualities of this movie (bundled entries, see VodBundle)
                                 var qMenu by remember { mutableStateOf(false) }
                                 if (General.bundleVod && movieVars.size > 1) {

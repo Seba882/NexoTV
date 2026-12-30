@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.os.Handler
 import android.os.Looper
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
@@ -54,7 +56,7 @@ private const val REVEAL_DELAY_MS = 800L
  */
 private const val EXTRA_HEIGHT = 0.6f
 
-private fun activityOf(c: Context): MainActivity? =
+internal fun activityOf(c: Context): MainActivity? =
     generateSequence(c) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<MainActivity>().firstOrNull()
 
 /** Place of the trailer (root coordinates) while it plays under the page; backgrounds leave it out. */
@@ -63,6 +65,8 @@ object TrailerHole {
         private set
 
     private var owner: TrailerLogic.PreviewPage? = null
+    internal fun shown(page: TrailerLogic.PreviewPage) = owner === page && rect != null
+
     internal fun update(page: TrailerLogic.PreviewPage, bounds: Rect?) {
         if (bounds == null && owner !== page) return
         owner = page.takeIf { bounds != null }
@@ -79,7 +83,53 @@ internal class TrailerPreviewHost {
     private val handler = Handler(Looper.getMainLooper())
     private val releaseIdle = Runnable { releaseIfIdle() }
 
-    fun newPage() = TrailerLogic.PreviewPage(++sequence)
+    private var previewLayout: FrameLayout.LayoutParams? = null
+    var expanded by mutableStateOf(false)
+        private set
+
+    fun newPage(itemId: String) = TrailerLogic.PreviewPage(++sequence, itemId)
+
+    /** Raise the very same WebView. Reparenting or reloading it can reset the video decoder. */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    fun expand(itemId: String): Boolean {
+        val page = active ?: return false
+        val w = view ?: return false
+        if (!page.canExpand(itemId, TrailerHole.shown(page)) || previewLayout == null) return false
+        expanded = true
+        w.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        w.translationZ = 1f
+        w.evaluateJavascript("document.body.classList.add('expanded')", null)
+        w.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_UP) collapse()
+            true
+        }
+        return true
+    }
+
+    fun collapse() {
+        if (!expanded) return
+        expanded = false
+        view?.apply {
+            setOnTouchListener(null)
+            translationZ = 0f
+            previewLayout?.let { layoutParams = it }
+            evaluateJavascript("document.body.classList.remove('expanded')", null)
+        }
+    }
+
+    // Leave focus on the initiating button. Back is handled by the page's BackHandler.
+    fun handleKey(event: KeyEvent): Boolean {
+        if (!expanded) return false
+        return when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) collapse()
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_TAB -> true
+            else -> false
+        }
+    }
 
     fun present(
         content: FrameLayout, lp: FrameLayout.LayoutParams, page: TrailerLogic.PreviewPage,
@@ -118,6 +168,9 @@ internal class TrailerPreviewHost {
             content.addView(this, 0, lp)
             view = this
         }
+        if (active !== page) collapse()
+        previewLayout = lp
+        if (expanded) return
         val old = w.layoutParams as FrameLayout.LayoutParams
         if (old.width != lp.width || old.height != lp.height || old.leftMargin != lp.leftMargin || old.topMargin != lp.topMargin) {
             w.layoutParams = lp
@@ -144,6 +197,8 @@ internal class TrailerPreviewHost {
 
     fun stop(page: TrailerLogic.PreviewPage) {
         if (active !== page) return
+        collapse()
+        previewLayout = null
         TrailerHole.update(page, null)
         active = null
         onRendererGone = null
@@ -173,6 +228,9 @@ internal class TrailerPreviewHost {
     }
 
     fun release() {
+        // The renderer may already be gone. Do not send JavaScript to a dead WebView.
+        expanded = false
+        previewLayout = null
         handler.removeCallbacks(releaseIdle)
         active?.let { TrailerHole.update(it, null) }
         active = null
@@ -282,7 +340,8 @@ fun TrailerPreview(
     val content = remember(activity) { activity.findViewById<FrameLayout>(android.R.id.content) } ?: return
     androidx.compose.runtime.key(item.id, way) {
         val n = attempt
-        val page = remember(host) { host.newPage() }
+        val page = remember(host) { host.newPage(item.id) }
+        androidx.activity.compose.BackHandler(enabled = host.expanded && TrailerHole.shown(page)) { host.collapse() }
         var box by remember { mutableStateOf<Rect?>(null) }
         DisposableEffect(host, page) { onDispose { host.stop(page) } }
         val source = if (way.filmweb) "Filmweb" else "YouTube way ${n + 1}"

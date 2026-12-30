@@ -619,24 +619,32 @@ internal const val HOME_ROW_CARD_LIMIT = 60
 fun CardRow(
     title: String, list: List<Item>, style: Int, onOpen: (Item) -> Unit, onAll: (() -> Unit)?,
     state: LazyListState, linkReq: FocusRequester = remember { FocusRequester() }, firstCard: FocusRequester = remember { FocusRequester() },
-    raw: Boolean = false, upReq: FocusRequester? = null, leftReq: FocusRequester? = null
+    raw: Boolean = false, upReq: FocusRequester? = null, leftReq: FocusRequester? = null,
+    onRowFocus: ((Boolean) -> Unit)? = null
 ) {
     val g = LocalCardGrid.current
     val live = list.firstOrNull()?.kind == Kind.LIVE
     // Highlight stays in the middle (round 15/16): the row slides through under the highlight
     var cur by remember { mutableIntStateOf(-1) }
     CenterFollow(state, cur)
-    val shownList = remember(list) { list.take(HOME_ROW_CARD_LIMIT) }
+    val shownList = remember(CatalogueInput(list)) { list.take(HOME_ROW_CARD_LIMIT) }
     Column {
         RowTitle(title, linkReq, firstCard, raw = raw, upReq = upReq, leftReq = leftReq, rowState = state, onAll = onAll)
         // Enough space above/below for the enlargement on highlight (otherwise the cover is cropped)
         // If the row has focus, the other
         // cards step back (LocalRowFocus); sideways the calm scrolling (SmoothSpec) applies, not the holding of the home screen.
         var rowFocused by remember { mutableStateOf(false) }
+        // A removed or edited title at the same position does not trigger a new focus event.
+        LaunchedEffect(CatalogueInput(shownList)) {
+            if (rowFocused) shownList.getOrNull(cur)?.let(Billboard::mark)
+        }
         if (rowFocused && !live) PrefetchTitleLogos(shownList, cur) {
             if (state.isScrollInProgress) emptyList() else state.layoutInfo.visibleItemsInfo.map { it.index }
         }
-        Box(Modifier.onFocusChanged { rowFocused = it.hasFocus }) {
+        Box(Modifier.onFocusChanged {
+            rowFocused = it.hasFocus
+            onRowFocus?.invoke(it.hasFocus)
+        }) {
         CompositionLocalProvider(LocalRowFocus provides rowFocused, androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides SmoothSpec) {
         LazyRow(
             state = state,
